@@ -1,0 +1,257 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { PermissionHost } from "../index.ts";
+import { startExtension } from "./harness.ts";
+
+const READ_TOOL = JSON.stringify({
+  tools: { read: { arg: "path", operator: "glob" } },
+});
+
+function settingsWith(rules: string): string {
+  return `{ "tools": { "read": { "arg": "path", "operator": "glob" } }, "rules": ${rules} }`;
+}
+
+test("the real host api satisfies the extension seam", () => {
+  const narrow = (api: ExtensionAPI): PermissionHost => api;
+  assert.ok(narrow);
+});
+
+test("a deny rule blocks the call and hands the rule message to the host", async () => {
+  const host = startExtension({
+    settings: settingsWith(
+      `{ "deny": [{ "tool": "read", "pattern": "**/.env", "message": "no secrets" }] }`,
+    ),
+  });
+
+  const result = await host.call("read", { path: "/project/.env" });
+
+  assert.deepEqual(result, { block: true, reason: "no secrets" });
+});
+
+test("a deny rule with no message blocks with a reason that names the tool", async () => {
+  const host = startExtension({
+    settings: settingsWith(`{ "deny": [{ "tool": "read", "pattern": "**/.env" }] }`),
+  });
+
+  const result = await host.call("read", { path: "/project/.env" });
+
+  assert.equal(result?.block, true);
+  assert.match(result?.reason ?? "", /read/);
+});
+
+test("an allow rule returns no block", async () => {
+  const host = startExtension({
+    settings: settingsWith(`{ "allow": [{ "tool": "read", "pattern": "**/*.ts" }] }`),
+  });
+
+  const result = await host.call("read", { path: "/project/src/index.ts" });
+
+  assert.equal(result, undefined);
+});
+
+test("the deny block wins over the ask block and the allow block", async () => {
+  const host = startExtension({
+    hasUI: true,
+    answer: true,
+    settings: settingsWith(`{
+      "allow": [{ "tool": "read", "pattern": "**" }],
+      "ask": [{ "tool": "read", "pattern": "**" }],
+      "deny": [{ "tool": "read", "pattern": "**", "message": "denied" }]
+    }`),
+  });
+
+  const result = await host.call("read", { path: "/project/a.ts" });
+
+  assert.deepEqual(result, { block: true, reason: "denied" });
+  assert.deepEqual(host.confirms, []);
+});
+
+test("the ask block wins over the allow block", async () => {
+  const host = startExtension({
+    hasUI: true,
+    answer: false,
+    settings: settingsWith(`{
+      "allow": [{ "tool": "read", "pattern": "**" }],
+      "ask": [{ "tool": "read", "pattern": "**" }]
+    }`),
+  });
+
+  const result = await host.call("read", { path: "/project/a.ts" });
+
+  assert.equal(result?.block, true);
+  assert.equal(host.confirms.length, 1);
+});
+
+test("order inside a block changes no outcome", async () => {
+  const narrowFirst = startExtension({
+    settings: settingsWith(`{ "deny": [
+      { "tool": "read", "pattern": "**/.env", "message": "narrow" },
+      { "tool": "read", "pattern": "**", "message": "broad" }
+    ] }`),
+  });
+  const broadFirst = startExtension({
+    settings: settingsWith(`{ "deny": [
+      { "tool": "read", "pattern": "**", "message": "broad" },
+      { "tool": "read", "pattern": "**/.env", "message": "narrow" }
+    ] }`),
+  });
+
+  // Both rules match, so the two files differ only in which message the reason
+  // names. The decision is deny either way.
+  const first = await narrowFirst.call("read", { path: "/project/.env" });
+  const second = await broadFirst.call("read", { path: "/project/.env" });
+
+  assert.equal(first?.block, true);
+  assert.equal(second?.block, true);
+  assert.equal(first?.reason, "narrow");
+  assert.equal(second?.reason, "broad");
+});
+
+test("a rule with no pattern matches every call of the tool", async () => {
+  const host = startExtension({
+    settings: settingsWith(`{ "allow": [{ "tool": "read" }] }`),
+  });
+
+  assert.equal(await host.call("read", { path: "/project/.env" }), undefined);
+  assert.equal(await host.call("read", { path: "/elsewhere/deep/file.bin" }), undefined);
+});
+
+test("a tool field is a regex, so one rule covers several tools", async () => {
+  const host = startExtension({
+    settings: `{
+      "tools": {
+        "read": { "arg": "path", "operator": "glob" },
+        "ls": { "arg": "path", "operator": "glob" }
+      },
+      "rules": { "deny": [{ "tool": "read|ls", "message": "both tools" }] }
+    }`,
+  });
+
+  assert.deepEqual(await host.call("read", { path: "/a" }), { block: true, reason: "both tools" });
+  assert.deepEqual(await host.call("ls", { path: "/a" }), { block: true, reason: "both tools" });
+});
+
+test("a tool regex does not match a longer tool name", async () => {
+  const host = startExtension({
+    hasUI: true,
+    answer: true,
+    settings: `{
+      "tools": { "spread": { "arg": "path", "operator": "glob" } },
+      "rules": { "deny": [{ "tool": "read" }] }
+    }`,
+  });
+
+  assert.equal(await host.call("spread", { path: "/a" }), undefined);
+  assert.equal(host.confirms.length, 1);
+});
+
+test("a dotfile matches a glob pattern", async () => {
+  const host = startExtension({
+    settings: settingsWith(
+      `{ "deny": [{ "tool": "read", "pattern": "/project/*", "message": "inside" }] }`,
+    ),
+  });
+
+  assert.deepEqual(await host.call("read", { path: "/project/.env" }), {
+    block: true,
+    reason: "inside",
+  });
+});
+
+test("an unmatched call takes the default decision, which ships as ask", async () => {
+  const allowed = startExtension({ settings: READ_TOOL, hasUI: true, answer: true });
+  const refused = startExtension({ settings: READ_TOOL, hasUI: true, answer: false });
+
+  assert.equal(await allowed.call("read", { path: "/a" }), undefined);
+  assert.equal(allowed.confirms.length, 1);
+  assert.equal((await refused.call("read", { path: "/a" }))?.block, true);
+});
+
+test("a file default decision replaces ask", async () => {
+  const host = startExtension({
+    hasUI: true,
+    settings: `{
+      "tools": { "read": { "arg": "path", "operator": "glob" } },
+      "defaultDecision": "allow"
+    }`,
+  });
+
+  assert.equal(await host.call("read", { path: "/a" }), undefined);
+  assert.deepEqual(host.confirms, []);
+});
+
+test("a missing file, an empty object, and an empty block behave the same way", async () => {
+  const results = [];
+  for (const settings of [undefined, "{}", `{ "rules": { "deny": [] } }`]) {
+    const host = startExtension({ settings, hasUI: true, answer: false });
+    results.push(await host.call("read", { path: "/a" }));
+  }
+
+  assert.equal(results.length, 3);
+  for (const result of results) assert.equal(result?.block, true);
+});
+
+test("a tool with no entry takes the default decision", async () => {
+  const host = startExtension({
+    hasUI: true,
+    answer: false,
+    settings: settingsWith(`{ "allow": [{ "tool": ".*" }] }`),
+  });
+
+  const result = await host.call("bash", { command: "rm -rf /" });
+
+  assert.equal(result?.block, true);
+});
+
+test("a non-string value and an absent argument match no pattern rule", async () => {
+  const host = startExtension({
+    hasUI: true,
+    answer: false,
+    settings: settingsWith(`{ "allow": [{ "tool": "read", "pattern": "**" }] }`),
+  });
+
+  assert.equal((await host.call("read", { path: 7 }))?.block, true);
+  assert.equal((await host.call("read", { other: "/a" }))?.block, true);
+});
+
+test("a rule with no pattern still matches a call whose argument is absent", async () => {
+  const host = startExtension({
+    settings: settingsWith(`{ "deny": [{ "tool": "read", "message": "the tool is off" }] }`),
+  });
+
+  assert.deepEqual(await host.call("read", { other: "/a" }), {
+    block: true,
+    reason: "the tool is off",
+  });
+});
+
+test("an ask rule with no UI takes the default decision", async () => {
+  const host = startExtension({
+    hasUI: false,
+    settings: `{
+      "tools": { "read": { "arg": "path", "operator": "glob" } },
+      "defaultDecision": "allow",
+      "rules": { "ask": [{ "tool": "read" }] }
+    }`,
+  });
+
+  assert.equal(await host.call("read", { path: "/a" }), undefined);
+});
+
+test("an ask default with no UI denies", async () => {
+  const host = startExtension({ settings: READ_TOOL, hasUI: false });
+
+  assert.equal((await host.call("read", { path: "/a" }))?.block, true);
+});
+
+test("the handler changes no event input", async () => {
+  const host = startExtension({
+    settings: settingsWith(`{ "deny": [{ "tool": "read", "pattern": "**" }] }`),
+  });
+  const input = { path: "/project/.env" };
+
+  await host.call("read", input);
+
+  assert.deepEqual(input, { path: "/project/.env" });
+});
