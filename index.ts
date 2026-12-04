@@ -1,40 +1,89 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { join } from "node:path";
+import {
+  getAgentDir,
+  type ToolCallEvent,
+  type ToolCallEventResult,
+} from "@earendil-works/pi-coding-agent";
+import { decide, type Verdict } from "./src/decide.ts";
+import {
+  type Decision,
+  defaultDecisionOf,
+  loadSettings,
+  SETTINGS_FILE_NAME,
+  type Settings,
+  SettingsError,
+} from "./src/settings.ts";
 
-export default function (pi: ExtensionAPI) {
-  // React to events
-  pi.on("session_start", async (_event, ctx) => {
-    ctx.ui.notify("Extension loaded!", "info");
-  });
+/** The part of the host context this extension reads. */
+export interface PermissionContext {
+  hasUI: boolean;
+  ui: {
+    confirm(title: string, message: string): Promise<boolean>;
+  };
+}
 
+export type PermissionHandler = (
+  event: ToolCallEvent,
+  ctx: PermissionContext,
+) => Promise<ToolCallEventResult | void>;
+
+/** The part of the host extension API this extension uses. */
+export interface PermissionHost {
+  on(event: "tool_call", handler: PermissionHandler): void;
+}
+
+/**
+ * Resolve an ask into an answer. With UI the human answers. Without UI the
+ * walk stops, so a matched ask rule takes the default decision, and an ask
+ * default resolves to deny.
+ */
+async function resolveAsk(
+  ctx: PermissionContext,
+  verdict: Verdict,
+  settings: Settings,
+): Promise<Decision> {
+  if (ctx.hasUI) {
+    const allowed = await ctx.ui.confirm(
+      "Permission",
+      `Allow ${verdict.matchedOn ?? "this call"}?`,
+    );
+    return allowed ? "allow" : "deny";
+  }
+  const fallback = verdict.rule === undefined ? "ask" : defaultDecisionOf(settings);
+  return fallback === "allow" ? "allow" : "deny";
+}
+
+export default function (pi: PermissionHost) {
+  let settings: Settings | undefined;
+
+  // The host loop has no try and catch, so a thrown handler would let the tool
+  // run. This body wraps itself and blocks on every error.
   pi.on("tool_call", async (event, ctx) => {
-    if (event.toolName === "bash" && event.input.command?.includes("rm -rf")) {
-      const ok = await ctx.ui.confirm("Dangerous!", "Allow rm -rf?");
-      if (!ok) return { block: true, reason: "Blocked by user" };
-    }
-  });
+    try {
+      settings ??= loadSettings(join(getAgentDir(), SETTINGS_FILE_NAME));
+      const verdict = decide(settings, event.toolName, event.input);
+      const decision =
+        verdict.decision === "ask" ? await resolveAsk(ctx, verdict, settings) : verdict.decision;
 
-  // Register a custom tool
-  pi.registerTool({
-    name: "greet",
-    label: "Greet",
-    description: "Greet someone by name",
-    parameters: Type.Object({
-      name: Type.String({ description: "Name to greet" }),
-    }),
-    async execute(toolCallId, params, signal, onUpdate, ctx) {
+      if (decision === "allow") return;
       return {
-        content: [{ type: "text", text: `Hello, ${params.name}!` }],
-        details: {},
+        block: true,
+        reason:
+          verdict.rule?.message ??
+          `pi-permissions denied ${event.toolName} by the ${
+            verdict.rule === undefined ? "default decision" : "matched rule"
+          }`,
       };
-    },
-  });
-
-  // Register a command
-  pi.registerCommand("hello", {
-    description: "Say hello",
-    handler: async (args, ctx) => {
-      ctx.ui.notify(`Hello ${args || "world"}!`, "info");
-    },
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      // A fault in the settings file blocks the call and leaves the loop
+      // running, so the human can fix the file. Any other error is a fault in
+      // this extension, and it ends the loop.
+      return {
+        block: true,
+        reason: `pi-permissions failed: ${cause}`,
+        terminate: !(error instanceof SettingsError),
+      };
+    }
   });
 }
