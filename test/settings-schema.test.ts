@@ -50,20 +50,6 @@ test("a valid file holds every top-level key", async () => {
   assert.equal(await host.call("peek", { path: "/a" }), undefined);
 });
 
-test("an unimplemented operator blocks the call", async () => {
-  const host = startExtension({
-    settings: `{
-      "tools": { "bash": { "arg": "command", "operator": "command" } },
-      "rules": { "allow": [{ "tool": "bash", "pattern": "git status" }] }
-    }`,
-  });
-
-  const result = await host.call("bash", { command: "git status" });
-
-  assert.equal(result?.block, true);
-  assert.match(result?.reason ?? "", /not implemented/);
-});
-
 test("an uncompilable tool regex blocks the call", async () => {
   const host = startExtension({
     settings: `{

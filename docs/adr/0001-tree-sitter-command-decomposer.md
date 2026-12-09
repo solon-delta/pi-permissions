@@ -32,6 +32,9 @@ It carries six platform prebuilds, and its Linux prebuilds link glibc, so a musl
 
 The permission system pays 11 ms to 12 ms once when the extension loads, and 15 us per call, which sits below the host's hook dispatch cost.
 The grammar is a 1.3 MB binary file in this repository, so a grammar update is a manual copy.
+It sits at `src/vendor/tree-sitter-bash.wasm`, copied from the `tree-sitter-bash` 0.25.1 package.
+That package and the tree-sitter runtime carry the MIT license, which asks that its notice travel with every copy, and a binary file carries no notice.
+So `src/vendor/LICENSE` holds both notices and the sha256 of the copied file.
 A parse error blocks the call, because a command the permission system cannot read must never run.
 
 Three denies follow from the parse, and no rule switches them off.

@@ -199,7 +199,7 @@ test("a tool with no entry takes the default decision", async () => {
     settings: settingsWith(`{ "allow": [{ "tool": ".*" }] }`),
   });
 
-  const result = await host.call("bash", { command: "rm -rf /" });
+  const result = await host.call("unregistered", { path: "/a" });
 
   assert.equal(result?.block, true);
 });
