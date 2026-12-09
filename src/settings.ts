@@ -49,6 +49,7 @@ const SettingsFile = Type.Object(
 );
 
 export type Decision = Static<typeof DecisionWord>;
+export type ToolEntry = Static<typeof ToolEntry>;
 export type Rule = Static<typeof RuleEntry>;
 export type Settings = Static<typeof SettingsFile>;
 

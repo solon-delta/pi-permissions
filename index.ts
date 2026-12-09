@@ -17,6 +17,8 @@ import {
 /** The part of the host context this extension reads. */
 export interface PermissionContext {
   hasUI: boolean;
+  /** The working directory, which a relative path pattern is relative to. */
+  cwd: string;
   ui: {
     confirm(title: string, message: string): Promise<boolean>;
   };
@@ -61,7 +63,7 @@ export default function (pi: PermissionHost) {
   pi.on("tool_call", async (event, ctx) => {
     try {
       settings ??= loadSettings(join(getAgentDir(), SETTINGS_FILE_NAME));
-      const verdict = decide(settings, event.toolName, event.input);
+      const verdict = decide(settings, event.toolName, event.input, ctx.cwd);
       const decision =
         verdict.decision === "ask" ? await resolveAsk(ctx, verdict, settings) : verdict.decision;
 

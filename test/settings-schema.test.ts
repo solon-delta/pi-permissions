@@ -4,17 +4,17 @@ import { startExtension } from "./harness.ts";
 
 const BAD_FILES: readonly (readonly [string, string])[] = [
   ["an unknown top-level key", `{ "rulez": {} }`],
-  ["an unknown rule key", `{ "rules": { "deny": [{ "tool": "read", "decision": "deny" }] } }`],
+  ["an unknown rule key", `{ "rules": { "deny": [{ "tool": "peek", "decision": "deny" }] } }`],
   [
     "an unknown tool entry key",
-    `{ "tools": { "read": { "arg": "path", "operator": "glob", "extra": 1 } } }`,
+    `{ "tools": { "peek": { "arg": "path", "operator": "glob", "extra": 1 } } }`,
   ],
   ["an unknown block name", `{ "rules": { "warn": [] } }`],
   ["a missing tool field", `{ "rules": { "deny": [{ "pattern": "**" }] } }`],
   ["a wrong type", `{ "rules": { "deny": [{ "tool": 7 }] } }`],
   ["a bad decision word", `{ "defaultDecision": "maybe" }`],
   ["a bad verbosity word", `{ "verbosity": "loud" }`],
-  ["a bad operator", `{ "tools": { "read": { "arg": "path", "operator": "regex" } } }`],
+  ["a bad operator", `{ "tools": { "peek": { "arg": "path", "operator": "regex" } } }`],
   ["broken json", `{ "tools": }`],
 ];
 
@@ -22,8 +22,8 @@ for (const [name, settings] of BAD_FILES) {
   test(`${name} blocks every call`, async () => {
     const host = startExtension({ settings, hasUI: true, answer: true });
 
-    const first = await host.call("read", { path: "/a" });
-    const second = await host.call("read", { path: "/b" });
+    const first = await host.call("peek", { path: "/a" });
+    const second = await host.call("peek", { path: "/b" });
 
     assert.equal(first?.block, true);
     assert.equal(second?.block, true);
@@ -36,14 +36,14 @@ for (const [name, settings] of BAD_FILES) {
 test("a valid file holds every top-level key", async () => {
   const host = startExtension({
     settings: `{
-      "tools": { "read": { "arg": "path", "operator": "glob" } },
-      "rules": { "deny": [], "ask": [], "allow": [{ "tool": "read", "pattern": "**" }] },
+      "tools": { "peek": { "arg": "path", "operator": "glob" } },
+      "rules": { "deny": [], "ask": [], "allow": [{ "tool": "peek", "pattern": "**" }] },
       "defaultDecision": "deny",
       "verbosity": "verbose"
     }`,
   });
 
-  assert.equal(await host.call("read", { path: "/a" }), undefined);
+  assert.equal(await host.call("peek", { path: "/a" }), undefined);
 });
 
 test("an unimplemented operator blocks the call", async () => {
@@ -63,12 +63,12 @@ test("an unimplemented operator blocks the call", async () => {
 test("an uncompilable tool regex blocks the call", async () => {
   const host = startExtension({
     settings: `{
-      "tools": { "read": { "arg": "path", "operator": "glob" } },
-      "rules": { "deny": [{ "tool": "read(" }] }
+      "tools": { "peek": { "arg": "path", "operator": "glob" } },
+      "rules": { "deny": [{ "tool": "peek(" }] }
     }`,
   });
 
-  const result = await host.call("read", { path: "/a" });
+  const result = await host.call("peek", { path: "/a" });
 
   assert.equal(result?.block, true);
   assert.equal(result?.terminate, false);
