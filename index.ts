@@ -67,7 +67,7 @@ export default function (pi: PermissionHost) {
     try {
       settings ??= loadSettings(join(getAgentDir(), SETTINGS_FILE_NAME));
       pathPatterns ??= normalizePatterns(settings, ctx.cwd);
-      const verdict = decide(settings, pathPatterns, event.toolName, event.input, ctx.cwd);
+      const verdict = await decide(settings, pathPatterns, event.toolName, event.input, ctx.cwd);
       const decision =
         verdict.decision === "ask" ? await resolveAsk(ctx, verdict, settings) : verdict.decision;
 
@@ -76,6 +76,7 @@ export default function (pi: PermissionHost) {
         block: true,
         reason:
           verdict.rule?.message ??
+          verdict.message ??
           `pi-permissions denied ${event.toolName} by the ${
             verdict.rule === undefined ? "default decision" : "matched rule"
           }`,

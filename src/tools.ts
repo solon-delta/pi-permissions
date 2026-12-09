@@ -9,6 +9,7 @@ import type { ToolEntry } from "./settings.ts";
  * a silent bypass, so a PowerShell call takes the default decision.
  */
 export const BUILTIN_TOOLS: ReadonlyMap<string, ToolEntry> = new Map([
+  ["bash", { arg: "command", operator: "command" }],
   ["read", { arg: "path", operator: "path" }],
   ["edit", { arg: "path", operator: "path" }],
   ["write", { arg: "path", operator: "path" }],

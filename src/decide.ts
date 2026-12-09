@@ -2,6 +2,7 @@ import type { ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import picomatch from "picomatch";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
+import { CommandError, snippetsOf } from "./commands.ts";
 import { normalizePath } from "./paths.ts";
 import {
   type Decision,
@@ -19,10 +20,12 @@ const CallInput = Type.Record(Type.String(), Type.Unknown());
 
 export interface Verdict {
   decision: Decision;
-  /** Absent when the default decision decided the call. */
+  /** Absent when the default decision or a built-in deny decided the call. */
   rule?: Rule;
   /** The value the rule matched, absent when the rule carries no pattern. */
   matchedOn?: string;
+  /** The reason a built-in deny gives. A rule carries its own message. */
+  message?: string;
 }
 
 function stringArgument(input: ToolCallEvent["input"], arg: string): string | undefined {
@@ -41,16 +44,12 @@ function pathPattern(pattern: string, pathPatterns: PathPatterns): string {
   return normalized;
 }
 
-function matches(
-  rule: Rule,
-  toolName: string,
-  operator: ToolEntry["operator"],
-  value: string | undefined,
-  pathPatterns: PathPatterns,
-): boolean {
-  // A tool field is a regex, anchored so that `read|grep` covers those two
-  // tools and nothing else. An uncompilable regex throws, and the handler
-  // turns a throw into a block.
+/**
+ * A tool field is a regex, anchored so that `read|grep` covers those two tools
+ * and nothing else. An uncompilable regex throws, and the handler turns a
+ * throw into a block.
+ */
+function toolMatches(rule: Rule, toolName: string): boolean {
   let tool: RegExp;
   try {
     tool = new RegExp(`^(?:${rule.tool})$`);
@@ -58,38 +57,99 @@ function matches(
     const cause = error instanceof Error ? error.message : String(error);
     throw new SettingsError(`the tool regex "${rule.tool}" does not compile: ${cause}`);
   }
-  if (!tool.test(toolName)) return false;
+  return tool.test(toolName);
+}
 
-  // A rule with no pattern switches the whole tool on or off, so it needs no
-  // value from the call.
-  if (rule.pattern === undefined) return true;
-  if (operator === "command") {
-    throw new SettingsError(`the "${operator}" operator is not implemented yet`);
+/** One rule of a group, paired with the operator test its pattern compiles to. */
+interface CompiledRule {
+  rule: Rule;
+  matches: (value: string) => boolean;
+}
+
+/** The match this group reached. Both fields ride into the verdict. */
+type GroupMatch = Pick<Verdict, "rule" | "matchedOn">;
+
+function compile(
+  pattern: string,
+  operator: ToolEntry["operator"],
+  pathPatterns: PathPatterns,
+): CompiledRule["matches"] {
+  const resolved = operator === "path" ? pathPattern(pattern, pathPatterns) : pattern;
+
+  // The standard glob skips a segment that starts with a dot, so `dot` is on
+  // and a deny on the project catches `.env`. The `bash` option demotes the
+  // slash to an ordinary character, which a command line needs and a path does
+  // not. A pattern stays anchored either way, so `ls *` misses `lsof`.
+  const compiled = picomatch(resolved, { dot: true, bash: operator === "command" });
+
+  // picomatch takes a second argument that switches its return to an object,
+  // and an array method would pass the index there. So one argument only.
+  return (value) => compiled(value);
+}
+
+/**
+ * The deny group and the ask group match when any value matches one rule. The
+ * first such rule wins, so its message names the cause.
+ */
+function matchAnyValue(
+  group: readonly CompiledRule[],
+  values: readonly string[],
+): GroupMatch | undefined {
+  for (const { rule, matches } of group) {
+    const matchedOn = values.find((value) => matches(value));
+    if (matchedOn !== undefined) return { rule, matchedOn };
   }
-  if (value === undefined) return false;
+  return undefined;
+}
 
-  const pattern = operator === "path" ? pathPattern(rule.pattern, pathPatterns) : rule.pattern;
+/**
+ * The allow group needs every value covered by some rule of the group, so an
+ * allowed command cannot carry a second one. A call that yields no value
+ * satisfies nothing, so it falls through to the default decision.
+ */
+function matchEveryValue(
+  group: readonly CompiledRule[],
+  values: readonly string[],
+): GroupMatch | undefined {
+  let justification: GroupMatch | undefined;
+  for (const value of values) {
+    const covering = group.find(({ matches }) => matches(value));
+    if (covering === undefined) return undefined;
+    justification ??= { rule: covering.rule, matchedOn: value };
+  }
+  return justification;
+}
 
-  // The standard matcher skips a segment that starts with a dot, so `dot` is
-  // on and a deny on the project catches `.env`. The `bash` option stays off,
-  // so a slash stays a separator and `*` covers one segment only.
-  return picomatch(pattern, { dot: true })(value);
+/**
+ * The values of one call that the rules test. A path value normalizes once per
+ * call, so `./.env` and `src/../.env` reach one rule. It normalizes with no
+ * disk access, so no symlink is walked. A command value decomposes into one
+ * snippet per command and per redirect.
+ */
+async function valuesOf(
+  entry: ToolEntry,
+  argument: string | undefined,
+  cwd: string,
+): Promise<string[]> {
+  if (argument === undefined) return [];
+  if (entry.operator === "path") return [normalizePath(argument, cwd)];
+  if (entry.operator === "command") return snippetsOf(argument);
+  return [argument];
 }
 
 /**
  * Walk the three decision groups for one tool call. A tool with no entry and
  * an unmatched call take the default decision, which is ask unless the file
  * sets another word. A pattern rule misses a call whose argument is absent or
- * holds no string. A path rule resolves a relative value against the working
- * directory.
+ * holds no string.
  */
-export function decide(
+export async function decide(
   settings: Settings,
   pathPatterns: PathPatterns,
   toolName: string,
   input: ToolCallEvent["input"],
   cwd: string,
-): Verdict {
+): Promise<Verdict> {
   const fallback: Verdict = { decision: defaultDecisionOf(settings) };
 
   // A built-in entry wins over a file entry, so a file can neither remove a
@@ -97,18 +157,34 @@ export function decide(
   const entry = BUILTIN_TOOLS.get(toolName) ?? settings.tools?.[toolName];
   if (entry === undefined) return fallback;
 
-  // A path value normalizes once per call, so `./.env` and `src/../.env` reach
-  // one rule. It normalizes with no disk access, so no symlink is walked.
-  const argument = stringArgument(input, entry.arg);
-  const value =
-    entry.operator === "path" && argument !== undefined ? normalizePath(argument, cwd) : argument;
+  let values: string[];
+  try {
+    values = await valuesOf(entry, stringArgument(input, entry.arg), cwd);
+  } catch (error) {
+    // A built-in deny runs before any rule, so no rule and no setting switches
+    // it off. It is a refusal, not a fault, so the loop keeps running.
+    if (error instanceof CommandError) return { decision: "deny", message: error.message };
+    throw error;
+  }
 
   for (const decision of DECISION_GROUPS) {
-    for (const rule of settings.rules?.[decision] ?? []) {
-      if (matches(rule, toolName, entry.operator, value, pathPatterns)) {
-        return { decision, rule, matchedOn: rule.pattern === undefined ? undefined : value };
-      }
-    }
+    const inScope = (settings.rules?.[decision] ?? []).filter((rule) =>
+      toolMatches(rule, toolName),
+    );
+
+    // A rule with no pattern switches the whole tool on or off, so it needs no
+    // value from the call, and it covers every value of the allow quantifier.
+    const open = inScope.find((rule) => rule.pattern === undefined);
+    if (open !== undefined) return { decision, rule: open };
+
+    const group = inScope.flatMap((rule) =>
+      rule.pattern === undefined
+        ? []
+        : [{ rule, matches: compile(rule.pattern, entry.operator, pathPatterns) }],
+    );
+    const matched =
+      decision === "allow" ? matchEveryValue(group, values) : matchAnyValue(group, values);
+    if (matched !== undefined) return { decision, ...matched };
   }
   return fallback;
 }
