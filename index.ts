@@ -9,6 +9,8 @@ import {
   type Decision,
   defaultDecisionOf,
   loadSettings,
+  normalizePatterns,
+  type PathPatterns,
   SETTINGS_FILE_NAME,
   type Settings,
   SettingsError,
@@ -57,13 +59,15 @@ async function resolveAsk(
 
 export default function (pi: PermissionHost) {
   let settings: Settings | undefined;
+  let pathPatterns: PathPatterns | undefined;
 
   // The host loop has no try and catch, so a thrown handler would let the tool
   // run. This body wraps itself and blocks on every error.
   pi.on("tool_call", async (event, ctx) => {
     try {
       settings ??= loadSettings(join(getAgentDir(), SETTINGS_FILE_NAME));
-      const verdict = decide(settings, event.toolName, event.input, ctx.cwd);
+      pathPatterns ??= normalizePatterns(settings, ctx.cwd);
+      const verdict = decide(settings, pathPatterns, event.toolName, event.input, ctx.cwd);
       const decision =
         verdict.decision === "ask" ? await resolveAsk(ctx, verdict, settings) : verdict.decision;
 

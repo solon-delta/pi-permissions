@@ -16,6 +16,10 @@ const BAD_FILES: readonly (readonly [string, string])[] = [
   ["a bad verbosity word", `{ "verbosity": "loud" }`],
   ["a bad operator", `{ "tools": { "peek": { "arg": "path", "operator": "regex" } } }`],
   ["broken json", `{ "tools": }`],
+  [
+    "a built-in tool name in the tools section",
+    `{ "tools": { "read": { "arg": "path", "operator": "glob" } } }`,
+  ],
 ];
 
 for (const [name, settings] of BAD_FILES) {
