@@ -8,6 +8,26 @@ import { Language, type Node, Parser } from "web-tree-sitter";
  */
 const GRAMMAR_FILE = join(import.meta.dirname, "vendor/tree-sitter-bash.wasm");
 
+/**
+ * The node types that run a program. A plain `command` names its program in a
+ * `name` field. A declaration such as `export` and an `unset` name theirs with
+ * a grammar keyword, so they carry no such field.
+ */
+const COMMAND_NODES = ["command", "declaration_command", "unset_command"];
+
+/** The node types that send a stream somewhere, each its own snippet. */
+const REDIRECT_NODES = ["file_redirect", "heredoc_redirect", "herestring_redirect"];
+
+/**
+ * The parts of a redirect that are neither its target nor its shell operator.
+ * A descriptor rides in the snippet already, and a heredoc body is data.
+ */
+const REDIRECT_EXTRAS: ReadonlySet<string> = new Set([
+  "file_descriptor",
+  "heredoc_body",
+  "heredoc_end",
+]);
+
 /** The three names whose argument the parser never reads. */
 const UNPARSED_NAMES: ReadonlySet<string> = new Set(["eval", "source", "."]);
 
@@ -36,8 +56,8 @@ export class CommandError extends Error {}
 let parser: Promise<Parser> | undefined;
 
 /**
- * Load the parser once per process. The research ticket measured 11 ms here
- * and 15 us per later parse, so this cost is paid on the first bash call.
+ * Load the parser once per process. The research notes measured 11 ms here and
+ * 15 us per later parse, so a session that runs no bash call pays nothing.
  */
 function loadParser(): Promise<Parser> {
   parser ??= (async () => {
@@ -50,19 +70,35 @@ function loadParser(): Promise<Parser> {
   return parser;
 }
 
-/** Drop the delimiters of a quote form, which the shell drops too. */
+/** Drop the quotes around a quote form that the parser left as one leaf. */
 function stripDelimiters(node: Node): string {
   return QUOTED.has(node.type) ? node.text.replace(/^[^'"]*['"]|['"]$/g, "") : node.text;
 }
 
 /**
- * Render one argument as the shell passes it on, with the quoting removed. A
- * substitution keeps its own text, because its inside is a separate snippet.
+ * Render one value as the shell passes it on, with the quoting removed. The
+ * gap between two children is copied from the source, so the spacing inside an
+ * array or a brace form survives. A substitution keeps its own text, because
+ * its inside is a separate snippet.
  */
 function render(node: Node): string {
   if (SUBSTITUTIONS.has(node.type)) return node.text;
-  if (node.namedChildren.length === 0) return stripDelimiters(node);
-  return node.namedChildren.map(render).join("");
+
+  // A double-quoted string keeps its named children only, which drops the two
+  // quote characters. Every other node keeps the unnamed ones too, so a `=`
+  // inside an assignment survives.
+  const parts = node.type === "string" ? node.namedChildren : node.children;
+  const first = parts[0];
+  if (first === undefined) return stripDelimiters(node);
+
+  let text = "";
+  let at = first.startIndex;
+  for (const part of parts) {
+    text += node.text.slice(at - node.startIndex, part.startIndex - node.startIndex);
+    text += render(part);
+    at = part.endIndex;
+  }
+  return text;
 }
 
 /**
@@ -81,19 +117,22 @@ function rejectExpansion(node: Node, where: string): void {
 }
 
 /**
- * The snippet of one command node, which is the program name and its
- * arguments. A `variable_assignment` child is no argument, so an environment
- * prefix drops here.
+ * The program one command node runs. A name that is not a literal word defeats
+ * every static parser, so it is denied. `IFS=X; cmd=lsXal; $cmd` lands there.
  */
-function commandSnippet(node: Node): string {
+function programName(node: Node): string {
+  if (node.type !== "command") {
+    // A declaration keyword such as `export` is literal by construction, so
+    // the grammar matched the word itself.
+    const keyword = node.children.find((child) => !child.isNamed);
+    if (keyword !== undefined) return keyword.text;
+  }
+
   const name = node.childForFieldName("name");
   const word = name?.namedChildren[0];
-
-  // A name that is not a literal word defeats every static parser, so it is
-  // denied. `IFS=X; cmd=lsXal; $cmd` lands here.
-  if (name === null || word === undefined || word.type !== "word") {
+  if (word === undefined || word.type !== "word") {
     throw new CommandError(
-      `pi-permissions denied bash: the program name "${name?.text ?? "(absent)"}" is not a ` +
+      `pi-permissions denied bash: the program name "${name?.text ?? node.text}" is not a ` +
         `literal word, so the permission system cannot tell which program runs.`,
     );
   }
@@ -104,26 +143,43 @@ function commandSnippet(node: Node): string {
         `never reads. Run the command itself instead.`,
     );
   }
-
-  const args = node.childrenForFieldName("argument");
-  for (const arg of args) rejectExpansion(arg, "the argument");
-  return [word.text, ...args.map(render)].join(" ");
+  return word.text;
 }
 
-/** The snippet of one redirect, which is the operator plus its target. */
+/**
+ * The snippet of one command node, which is the program name and its
+ * arguments. A plain command keeps its `argument` children only, so an
+ * environment prefix drops here. A declaration keeps every named child, so the
+ * assignment it carries stays visible to a rule.
+ */
+function commandSnippet(node: Node): string {
+  const args = node.type === "command" ? node.childrenForFieldName("argument") : node.namedChildren;
+  for (const arg of args) rejectExpansion(arg, "the argument");
+  return [programName(node), ...args.map((arg) => render(arg))].join(" ");
+}
+
+/** The snippet of one redirect, which is the shell operator plus its target. */
 function redirectSnippet(node: Node): string {
-  // The operator is the one unnamed token, and the target is the destination
-  // field. A heredoc names its delimiter instead, and its body is data.
+  // The shell operator is the one unnamed child. A descriptor joins it, so
+  // `2>` and `>` stay apart. The target is the destination, or the delimiter
+  // of a heredoc, or the word of a herestring.
   const operator = node.children.find((child) => !child.isNamed);
+  const descriptor = node.namedChildren.find((child) => child.type === "file_descriptor");
   const target =
-    node.childForFieldName("destination") ?? node.descendantsOfType("heredoc_start")[0];
-  if (operator === undefined || target === undefined) {
-    throw new CommandError(
-      `pi-permissions denied bash: the redirect "${node.text}" did not decompose.`,
-    );
-  }
+    node.childForFieldName("destination") ??
+    node.namedChildren.find((child) => !REDIRECT_EXTRAS.has(child.type));
+
+  // No shape of the grammar lacks the operator. A future one keeps its whole
+  // text, so a rule still sees every character.
+  if (operator === undefined) return node.text;
+
+  const head = `${descriptor?.text ?? ""}${operator.text}`;
+  if (target === undefined) return head;
   rejectExpansion(target, "the redirect target");
-  return `${operator.text} ${render(target)}`;
+
+  // A duplication such as `2>&1` names a descriptor, not a file, so it stays
+  // in the spelling a rule author writes.
+  return operator.text.endsWith("&") ? `${head}${render(target)}` : `${head} ${render(target)}`;
 }
 
 /**
@@ -145,8 +201,8 @@ export async function snippetsOf(command: string): Promise<string[]> {
       );
     }
 
-    const commands = root.descendantsOfType("command");
-    const redirects = root.descendantsOfType(["file_redirect", "heredoc_redirect"]);
+    const commands = root.descendantsOfType(COMMAND_NODES);
+    const redirects = root.descendantsOfType(REDIRECT_NODES);
     return [
       ...commands.map((node) => commandSnippet(node)),
       ...redirects.map((node) => redirectSnippet(node)),

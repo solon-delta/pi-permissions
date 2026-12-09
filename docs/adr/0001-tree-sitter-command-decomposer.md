@@ -30,7 +30,8 @@ It carries six platform prebuilds, and its Linux prebuilds link glibc, so a musl
 
 ## Consequences
 
-The permission system pays 11 ms to 12 ms once when the extension loads, and 15 us per call, which sits below the host's hook dispatch cost.
+The permission system pays 11 ms to 12 ms once on the first bash call, and 15 us per call after that, which sits below the host's hook dispatch cost.
+The load is lazy, so a session that runs no bash call pays nothing.
 The grammar is a 1.3 MB binary file in this repository, so a grammar update is a manual copy.
 It sits at `src/vendor/tree-sitter-bash.wasm`, copied from the `tree-sitter-bash` 0.25.1 package.
 That package and the tree-sitter runtime carry the MIT license, which asks that its notice travel with every copy, and a binary file carries no notice.

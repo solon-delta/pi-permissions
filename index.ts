@@ -75,6 +75,7 @@ export default function (pi: PermissionHost) {
       return {
         block: true,
         reason:
+          verdict.rule?.message ??
           verdict.message ??
           `pi-permissions denied ${event.toolName} by the ${
             verdict.rule === undefined ? "default decision" : "matched rule"

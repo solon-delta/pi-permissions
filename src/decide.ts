@@ -24,7 +24,7 @@ export interface Verdict {
   rule?: Rule;
   /** The value the rule matched, absent when the rule carries no pattern. */
   matchedOn?: string;
-  /** The reason to hand the model, from the rule or from a built-in deny. */
+  /** The reason a built-in deny gives. A rule carries its own message. */
   message?: string;
 }
 
@@ -60,60 +60,64 @@ function toolMatches(rule: Rule, toolName: string): boolean {
   return tool.test(toolName);
 }
 
-/** One rule of a group, paired with the matcher its pattern compiles to. */
-interface PatternRule {
+/** One rule of a group, paired with the operator test its pattern compiles to. */
+interface CompiledRule {
   rule: Rule;
-  isMatch: (value: string) => boolean;
+  matches: (value: string) => boolean;
 }
 
-function matcherOf(
+/** The match this group reached. Both fields ride into the verdict. */
+type GroupMatch = Pick<Verdict, "rule" | "matchedOn">;
+
+function compile(
   pattern: string,
   operator: ToolEntry["operator"],
   pathPatterns: PathPatterns,
-): PatternRule["isMatch"] {
+): CompiledRule["matches"] {
   const resolved = operator === "path" ? pathPattern(pattern, pathPatterns) : pattern;
 
-  // The standard matcher skips a segment that starts with a dot, so `dot` is
-  // on and a deny on the project catches `.env`. The `bash` option demotes the
+  // The standard glob skips a segment that starts with a dot, so `dot` is on
+  // and a deny on the project catches `.env`. The `bash` option demotes the
   // slash to an ordinary character, which a command line needs and a path does
   // not. A pattern stays anchored either way, so `ls *` misses `lsof`.
-  const matcher = picomatch(resolved, { dot: true, bash: operator === "command" });
+  const compiled = picomatch(resolved, { dot: true, bash: operator === "command" });
 
-  // The matcher takes a second argument that switches its return to an object,
+  // picomatch takes a second argument that switches its return to an object,
   // and an array method would pass the index there. So one argument only.
-  return (value) => matcher(value);
+  return (value) => compiled(value);
 }
 
 /**
- * The rule and the value that justify a match, or undefined when the group
- * misses. The deny group and the ask group match when any value matches one
- * rule. The allow group needs every value covered by some rule of the group,
- * so an allowed command cannot carry a second one.
+ * The deny group and the ask group match when any value matches one rule. The
+ * first such rule wins, so its message names the cause.
  */
-function matchGroup(
-  group: readonly PatternRule[],
-  decision: Decision,
+function matchAnyValue(
+  group: readonly CompiledRule[],
   values: readonly string[],
-): Pick<Verdict, "rule" | "matchedOn"> | undefined {
-  if (decision !== "allow") {
-    for (const { rule, isMatch } of group) {
-      const matchedOn = values.find((value) => isMatch(value));
-      if (matchedOn !== undefined) return { rule, matchedOn };
-    }
-    return undefined;
+): GroupMatch | undefined {
+  for (const { rule, matches } of group) {
+    const matchedOn = values.find((value) => matches(value));
+    if (matchedOn !== undefined) return { rule, matchedOn };
   }
+  return undefined;
+}
 
-  // A call that yields no value cannot satisfy the quantifier, so it falls
-  // through to the default decision.
-  if (values.length === 0) return undefined;
-
-  let first: Pick<Verdict, "rule" | "matchedOn"> | undefined;
+/**
+ * The allow group needs every value covered by some rule of the group, so an
+ * allowed command cannot carry a second one. A call that yields no value
+ * satisfies nothing, so it falls through to the default decision.
+ */
+function matchEveryValue(
+  group: readonly CompiledRule[],
+  values: readonly string[],
+): GroupMatch | undefined {
+  let justification: GroupMatch | undefined;
   for (const value of values) {
-    const hit = group.find(({ isMatch }) => isMatch(value));
-    if (hit === undefined) return undefined;
-    first ??= { rule: hit.rule, matchedOn: value };
+    const covering = group.find(({ matches }) => matches(value));
+    if (covering === undefined) return undefined;
+    justification ??= { rule: covering.rule, matchedOn: value };
   }
-  return first;
+  return justification;
 }
 
 /**
@@ -171,15 +175,16 @@ export async function decide(
     // A rule with no pattern switches the whole tool on or off, so it needs no
     // value from the call, and it covers every value of the allow quantifier.
     const open = inScope.find((rule) => rule.pattern === undefined);
-    if (open !== undefined) return { decision, rule: open, message: open.message };
+    if (open !== undefined) return { decision, rule: open };
 
     const group = inScope.flatMap((rule) =>
       rule.pattern === undefined
         ? []
-        : [{ rule, isMatch: matcherOf(rule.pattern, entry.operator, pathPatterns) }],
+        : [{ rule, matches: compile(rule.pattern, entry.operator, pathPatterns) }],
     );
-    const matched = matchGroup(group, decision, values);
-    if (matched !== undefined) return { decision, ...matched, message: matched.rule?.message };
+    const matched =
+      decision === "allow" ? matchEveryValue(group, values) : matchAnyValue(group, values);
+    if (matched !== undefined) return { decision, ...matched };
   }
   return fallback;
 }

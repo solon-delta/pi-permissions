@@ -41,7 +41,7 @@ test("a deny on any snippet blocks the call", async () => {
   assert.equal(await host.call("bash", { command: "ls -la" }), undefined);
 });
 
-test("the matcher runs with the bash option, so a star crosses a slash", async () => {
+test("the bash option is on, so a star crosses a slash", async () => {
   const host = startExtension({
     settings: `{
       "defaultDecision": "allow",
@@ -207,4 +207,72 @@ test("a command value that holds no string matches no pattern rule", async () =>
 
   assert.equal((await host.call("bash", { command: 7 }))?.block, true);
   assert.equal((await host.call("bash", { other: "ls" }))?.block, true);
+});
+
+test("a declaration command is a snippet, so a deny can see it", async () => {
+  const host = startExtension({
+    settings: `{
+      "defaultDecision": "allow",
+      "rules": { "deny": [{ "tool": "bash", "pattern": "export PATH=*", "message": "no path" }] }
+    }`,
+  });
+
+  assert.deepEqual(await host.call("bash", { command: "export PATH=/evil:/bin" }), {
+    block: true,
+    reason: "no path",
+  });
+  assert.equal(await host.call("bash", { command: "export EDITOR=vi" }), undefined);
+});
+
+test("an unset and a declare reach a rule the same way", async () => {
+  const host = startExtension({ settings: allowOnly("unset *", "declare *", "local *") });
+
+  for (const command of ["unset FOO", "declare -a x=(1 2)", "local y=1"]) {
+    assert.equal(await host.call("bash", { command }), undefined, command);
+  }
+  assert.equal((await host.call("bash", { command: "readonly Z=1" }))?.block, true);
+});
+
+test("an unresolved expansion inside a declaration is denied", async () => {
+  const host = startExtension({ settings: ALLOW_EVERY_CALL });
+
+  const result = await host.call("bash", { command: "export PATH=/tmp:$PATH" });
+
+  assert.equal(result?.block, true);
+  assert.match(result?.reason ?? "", /written out/);
+});
+
+test("a herestring is its own snippet, and its expansion is denied", async () => {
+  const allowed = startExtension({ settings: allowOnly("cat", "<<< ok") });
+  const expanded = startExtension({ settings: ALLOW_EVERY_CALL });
+
+  assert.equal(await allowed.call("bash", { command: "cat <<< ok" }), undefined);
+  assert.equal((await allowed.call("bash", { command: "cat <<< other" }))?.block, true);
+
+  const result = await expanded.call("bash", { command: "cat <<< $HOME" });
+  assert.match(result?.reason ?? "", /written out/);
+});
+
+test("a redirect snippet keeps its file descriptor", async () => {
+  const host = startExtension({
+    settings: `{
+      "defaultDecision": "allow",
+      "rules": { "deny": [{ "tool": "bash", "pattern": "2> *", "message": "no stderr file" }] }
+    }`,
+  });
+
+  assert.deepEqual(await host.call("bash", { command: "ls 2>/etc/passwd" }), {
+    block: true,
+    reason: "no stderr file",
+  });
+  // The descriptor tells the two redirects apart, so stdout stays allowed.
+  assert.equal(await host.call("bash", { command: "ls >/tmp/out" }), undefined);
+});
+
+test("a descriptor duplication keeps the spelling a rule author writes", async () => {
+  const host = startExtension({ settings: allowOnly("ls *", "2>&1", ">&2", "2>&-") });
+
+  for (const command of ["ls -la 2>&1", "ls -la >&2", "ls -la 2>&-"]) {
+    assert.equal(await host.call("bash", { command }), undefined, command);
+  }
 });
