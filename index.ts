@@ -56,16 +56,27 @@ export interface PermissionHost {
  */
 async function resolveAsk(
   ctx: PermissionContext,
+  toolName: string,
   verdict: Verdict,
   settings: Settings,
 ): Promise<Decision> {
+  // An ask is the one decision that waits on a person, so the human hears of
+  // it. An allow and a deny need no word.
+  const call =
+    verdict.matchedOn === undefined
+      ? `the ${toolName} call`
+      : `the ${toolName} call on ${verdict.matchedOn}`;
   if (ctx.hasUI) {
-    const allowed = await ctx.ui.confirm(
-      "Permission",
-      `Allow ${verdict.matchedOn ?? "this call"}?`,
-    );
+    ctx.ui.notify(`pi-permissions asks about ${call}`, "info");
+    const allowed = await ctx.ui.confirm("Permission", `Allow ${call}?`);
+    // The answer covers this call only. Nothing is stored, so an identical
+    // call later asks again.
     return allowed ? "allow" : "deny";
   }
+  // No dialog can reach the human here, so the walk stops at the ask rule and
+  // the default decision answers for the absent human. An ask default has no
+  // answer of its own, so it resolves to deny.
+  ctx.ui.notify(`pi-permissions has no dialog, so ${call} takes the default decision`, "warning");
   const fallback = verdict.rule === undefined ? "ask" : defaultDecisionOf(settings);
   return fallback === "allow" ? "allow" : "deny";
 }
@@ -148,7 +159,7 @@ export default function (pi: PermissionHost) {
       }
       const decision =
         verdict.decision === "ask"
-          ? await resolveAsk(ctx, verdict, loaded.settings)
+          ? await resolveAsk(ctx, event.toolName, verdict, loaded.settings)
           : verdict.decision;
 
       if (decision === "allow") return;

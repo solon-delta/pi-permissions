@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startExtension } from "./harness.ts";
+import { ofType, startExtension } from "./harness.ts";
 
 /** A file that sends every `peek` call to the ask dialog. */
 const ASKS_EVERY_CALL = `{
@@ -19,8 +19,8 @@ test("a thrown host call blocks, terminates, and notifies the human", async () =
 
   assert.equal(result?.block, true);
   assert.equal(result?.terminate, true);
-  assert.equal(host.notifications.length, 1);
-  assert.match(host.notifications[0] ?? "", /the dialog is gone/);
+  assert.equal(ofType(host.notifications, "error").length, 1);
+  assert.match(ofType(host.notifications, "error")[0] ?? "", /the dialog is gone/);
   // A crash is no refusal, so the wording says so.
   assert.match(result?.reason ?? "", /pi-permissions error, not a refusal/);
 });
