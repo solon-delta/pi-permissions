@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ofType, startExtension } from "./harness.ts";
+import { notificationsOfType, startExtension } from "./harness.ts";
 
 /** A file that sends every `peek` call to the ask dialog. */
 const ASKS_EVERY_CALL = `{
@@ -107,7 +107,7 @@ test("a notification reaches the human on ask", async () => {
 
   await host.call("peek", { path: "/project/a.ts" });
 
-  assert.equal(ofType(host.notifications, "info").length, 1);
+  assert.equal(notificationsOfType(host.notifications, "info").length, 1);
   assert.match(host.notifications[0] ?? "", /peek/);
 });
 

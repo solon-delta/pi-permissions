@@ -110,6 +110,35 @@ test("normal prints an ask and hides an allow", async () => {
   assert.deepEqual(host.transcript(), ["pi-permissions allow peek"]);
 });
 
+test("normal prints an ask the default decision opened", async () => {
+  const host = startExtension({
+    settings: `{ "tools": { "peek": { "arg": "path", "operator": "glob" } } }`,
+    hasUI: true,
+    answer: true,
+  });
+
+  await host.call("peek", { path: "/a.ts" });
+
+  // The dialog cost the human an answer, so the line prints at normal.
+  assert.deepEqual(host.transcript(), ["pi-permissions allow peek"]);
+});
+
+test("normal prints an ask that reached no dialog", async () => {
+  const host = startExtension({
+    settings: `{
+      "tools": { "peek": { "arg": "path", "operator": "glob" } },
+      "defaultDecision": "allow",
+      "rules": { "ask": [{ "tool": "peek", "pattern": "**" }] }
+    }`,
+    hasUI: false,
+  });
+
+  await host.call("peek", { path: "/a.ts" });
+
+  // The ask rule failed for want of a dialog, so the human reads the line.
+  assert.deepEqual(host.transcript(), ["pi-permissions allow peek"]);
+});
+
 test("verbose prints an allow", async () => {
   const host = startExtension({
     settings: `{

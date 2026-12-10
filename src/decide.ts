@@ -9,6 +9,7 @@ import {
   DECISION_GROUPS,
   defaultDecisionOf,
   type PathPatterns,
+  type Policy,
   type Rule,
   type Settings,
   SettingsError,
@@ -20,7 +21,7 @@ const CallInput = Type.Record(Type.String(), Type.Unknown());
 
 export interface Verdict {
   decision: Decision;
-  /** The declared argument the call did not supply as a string, if any. */
+  /** The declared argument the call named nowhere, if any. */
   missingArgument?: string;
   /** Absent when the default decision or a built-in deny decided the call. */
   rule?: Rule;
@@ -30,11 +31,23 @@ export interface Verdict {
   message?: string;
 }
 
-function stringArgument(input: ToolCallEvent["input"], arg: string): string | undefined {
+/** The declared argument of one call, read as a string. */
+interface Argument {
+  /** The string the call supplied, absent when it supplied no string. */
+  value?: string;
+  /**
+   * Whether the call named the argument at all. A present non-string value
+   * matches no rule, and the human has no tools entry to correct for it, so
+   * only an absent key warns.
+   */
+  missing: boolean;
+}
+
+function stringArgument(input: ToolCallEvent["input"], arg: string): Argument {
   const values: unknown = input;
-  if (!Check(CallInput, values)) return undefined;
+  if (!Check(CallInput, values) || !(arg in values)) return { missing: true };
   const value = values[arg];
-  return Check(Type.String(), value) ? value : undefined;
+  return Check(Type.String(), value) ? { value, missing: false } : { missing: false };
 }
 
 /** The normalized form of one path pattern, which the load step computed. */
@@ -161,12 +174,11 @@ async function valuesOf(
  * holds no string.
  */
 export async function decide(
-  settings: Settings,
-  pathPatterns: PathPatterns,
+  policy: Policy,
   toolName: string,
   input: ToolCallEvent["input"],
-  cwd: string,
 ): Promise<Verdict> {
+  const { settings } = policy;
   const fallback: Verdict = { decision: defaultDecisionOf(settings) };
 
   // A built-in entry wins over a file entry, so a file can neither remove a
@@ -175,15 +187,16 @@ export async function decide(
   if (entry === undefined) return fallback;
 
   // A call in scope that supplies no string there yields no value, so every
-  // pattern rule misses it. The tool entry names the wrong argument, and only
-  // the human can correct that, so the verdict carries the name onward.
+  // pattern rule misses it. A call that names the argument nowhere points at a
+  // wrong tool entry, which only the human can correct, so the verdict carries
+  // the name onward.
   const argument = stringArgument(input, entry.arg);
   const missing: Pick<Verdict, "missingArgument"> = {};
-  if (argument === undefined) missing.missingArgument = entry.arg;
+  if (argument.missing) missing.missingArgument = entry.arg;
 
   let values: string[];
   try {
-    values = await valuesOf(entry, argument, cwd);
+    values = await valuesOf(entry, argument.value, policy.cwd);
   } catch (error) {
     // A built-in deny runs before any rule, so no rule and no setting switches
     // it off. It is a refusal, not a fault, so the loop keeps running.
@@ -204,7 +217,7 @@ export async function decide(
     const group = inScope.flatMap((rule) =>
       rule.pattern === undefined
         ? []
-        : [{ rule, matches: compile(rule.pattern, entry.operator, pathPatterns) }],
+        : [{ rule, matches: compile(rule.pattern, entry.operator, policy.pathPatterns) }],
     );
     const matched =
       decision === "allow" ? matchEveryValue(group, values) : matchAnyValue(group, values);

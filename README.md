@@ -83,8 +83,11 @@ PowerShell carries no entry on purpose. A bash parse of a PowerShell line is a
 silent bypass. So every PowerShell call takes the default decision.
 
 A tool with no entry takes the default decision. A call that supplies no string
-under `arg` yields no value, so every rule with a pattern misses it. That case
-warns once per tool per session.
+under `arg` yields no value, so every rule with a pattern misses it.
+
+A call that names no `arg` key at all warns once per tool per session, because
+only you can correct the tool entry. A call that holds a number or an array
+there warns not, because the value is no missing argument.
 
 ## A rule
 
@@ -128,7 +131,7 @@ The allow quantifier closes the hole where an allowed command carries a second
 command. A call that yields zero values satisfies nothing, so it falls through
 to the default decision. A value that is not a string matches no operator.
 
-## The matcher
+## The pattern match
 
 `picomatch` matches every pattern. Two flags are in force.
 
@@ -183,7 +186,8 @@ rule controls it.
 The permission system merges the user file with the project file.
 
 - Each decision group concatenates. So a project `allow` rule joins your allow
-  group, and your `deny` group still runs first. You keep an absolute veto.
+  group, and your `deny` group still runs first. So your deny rule blocks the
+  call, whatever the project file allows.
 - The `tools` sections take a union by key. Your entry wins a collision, and
   the collision warns at session start.
 - The project file carries no `defaultDecision` and no `verbosity`.
@@ -258,8 +262,9 @@ The verbosity level filters the display only. The record holds every decision
 at every level.
 
 - `quiet` prints every deny and every error.
-- `normal` adds an allow that you answered in a dialog.
-- `verbose` adds every other allow.
+- `normal` adds every ask. An ask cost you a dialog, or it failed for want of
+  one.
+- `verbose` adds every allow that no dialog answered.
 
 The command `/permissions-verbosity` sets the level for the running session.
 Its three valid words are `quiet`, `normal`, and `verbose`. The command with no
@@ -294,7 +299,7 @@ Four cases warn and leave the permission system running.
 2. A custom tool that both files declare.
 3. A failed first-run write. The permission system then holds no rule, so every
    call in scope asks.
-4. A call in scope that carries no string under its declared `arg`.
+4. A call in scope that names no key for its declared `arg`.
 
 ## Ceilings
 
