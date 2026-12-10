@@ -63,6 +63,22 @@ export type Settings = Static<typeof SettingsFile>;
 /** The normalized form of each rule pattern, keyed by the pattern itself. */
 export type PathPatterns = ReadonlyMap<string, string>;
 
+/**
+ * The loaded policy of one session. One tool call decides against this whole
+ * object, so the load happens once and no call reads a file.
+ */
+export interface Policy {
+  /** The merged rules of the user file and the project file. */
+  settings: Settings;
+  pathPatterns: PathPatterns;
+  /** The working directory, which a relative path pattern is relative to. */
+  cwd: string;
+  /** The name of every tool entry that both files declared. */
+  toolCollisions: string[];
+  /** Every rule the project file held, for the record of a decision. */
+  projectRules: ReadonlySet<Rule>;
+}
+
 /** A fault in what the human wrote, as opposed to a fault in this extension. */
 export class SettingsError extends Error {
   /** The file that holds the fault. A fault in a rule names no file. */
@@ -129,8 +145,19 @@ export function loadSettings(path: string): Settings {
   return parsed;
 }
 
-/** The six tools the path operator checks, as one regex for a rule. */
-const PATH_TOOLS = "read|edit|write|grep|find|ls";
+/** The six tools the path operator checks. */
+const PATH_TOOL_NAMES = ["read", "edit", "write", "grep", "find", "ls"] as const;
+
+/** The two of them that write a file, so no shipped allow rule names either. */
+const WRITING_PATH_TOOLS: readonly string[] = ["edit", "write"];
+
+/** The six tools as one regex for a rule. */
+const PATH_TOOLS = PATH_TOOL_NAMES.join("|");
+
+/** The four read-only tools, derived so the two lists cannot drift apart. */
+const READING_PATH_TOOLS = PATH_TOOL_NAMES.filter(
+  (name) => !WRITING_PATH_TOOLS.includes(name),
+).join("|");
 
 const CREDENTIAL_PATH = "a credential path is out of scope";
 const CREDENTIAL_TEXT = "a credential path is out of scope for a shell command";
@@ -196,7 +223,7 @@ export const SHIPPED_SETTINGS: Settings = {
     allow: [
       // These four tools read a path, and none of them writes a file or runs a
       // program. Every deny rule above still beats this rule.
-      { tool: "read|grep|find|ls" },
+      { tool: READING_PATH_TOOLS },
       { tool: "bash", pattern: `git ${GIT_READS}*` },
     ],
   },

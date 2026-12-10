@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ofType, startExtension } from "./harness.ts";
+import { notificationsOfType, startExtension } from "./harness.ts";
 
 const TWO_TOOLS = JSON.stringify({
   tools: {
@@ -39,15 +39,15 @@ test("a call in scope with no declared argument warns once per tool per session"
   await host.call("peek", { other: "/a" });
   await host.call("peek", { other: "/b" });
 
-  assert.equal(ofType(host.notifications, "warning").length, 1);
-  assert.match(ofType(host.notifications, "warning")[0] ?? "", /peek/);
-  assert.match(ofType(host.notifications, "warning")[0] ?? "", /path/);
+  assert.equal(notificationsOfType(host.notifications, "warning").length, 1);
+  assert.match(notificationsOfType(host.notifications, "warning")[0] ?? "", /peek/);
+  assert.match(notificationsOfType(host.notifications, "warning")[0] ?? "", /path/);
 
   // The count is per tool, so a second tool states its own missing argument.
   await host.call("scan", { other: "/c" });
 
-  assert.equal(ofType(host.notifications, "warning").length, 2);
-  assert.match(ofType(host.notifications, "warning")[1] ?? "", /scan/);
+  assert.equal(notificationsOfType(host.notifications, "warning").length, 2);
+  assert.match(notificationsOfType(host.notifications, "warning")[1] ?? "", /scan/);
 });
 
 test("a call that carries its declared argument warns not", async () => {
@@ -56,7 +56,23 @@ test("a call that carries its declared argument warns not", async () => {
   await host.call("peek", { path: "/a" });
   await host.call("unregistered", { other: "/a" });
 
-  assert.deepEqual(ofType(host.notifications, "warning"), []);
+  assert.deepEqual(notificationsOfType(host.notifications, "warning"), []);
+});
+
+test("a non-string argument misses every rule and warns not", async () => {
+  const host = startExtension({
+    settings: `{
+      "tools": { "peek": { "arg": "path", "operator": "glob" } },
+      "defaultDecision": "deny",
+      "rules": { "allow": [{ "tool": "peek", "pattern": "**" }] }
+    }`,
+  });
+
+  const result = await host.call("peek", { path: 42 });
+
+  // A number is no missing argument, so the human has no tools entry to fix.
+  assert.equal(result?.block, true);
+  assert.deepEqual(notificationsOfType(host.notifications, "warning"), []);
 });
 
 test("a rule tool regex that matches no tool in scope warns at session start", async () => {

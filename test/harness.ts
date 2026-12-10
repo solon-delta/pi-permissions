@@ -90,7 +90,7 @@ export interface FakeHost {
  * Every recorded notification of one kind. A test that counts one kind reads
  * this, because an ask notifies on every ask.
  */
-export function ofType(
+export function notificationsOfType(
   notifications: readonly string[],
   type: "info" | "warning" | "error",
 ): string[] {

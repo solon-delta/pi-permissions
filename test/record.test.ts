@@ -111,6 +111,22 @@ test("a human answer records decidedBy user", async () => {
   ]);
 });
 
+test("a human answer to an ask default records decidedBy user", async () => {
+  const host = startExtension({
+    settings: `{ "tools": { "peek": { "arg": "path", "operator": "glob" } } }`,
+    hasUI: true,
+    answer: true,
+  });
+
+  await host.call("peek", { path: "/project/a.ts" });
+
+  // The ask default opened the dialog, and a person still answered it. Only
+  // `user` states that, so the record holds the human answer.
+  assert.deepEqual(decisions(host.entries), [
+    { toolCallId: "call-1", toolName: "peek", decision: "allow", decidedBy: "user" },
+  ]);
+});
+
 test("a matched ask rule with no dialog records decidedBy ask-no-ui", async () => {
   const host = startExtension({
     settings: `{
