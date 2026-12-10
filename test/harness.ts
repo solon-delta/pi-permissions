@@ -22,6 +22,8 @@ export interface FakeHostOptions {
   hasUI?: boolean;
   /** The human's answer to every confirm dialog. */
   answer?: boolean;
+  /** The failure message of every confirm dialog. The dialog works when absent. */
+  confirmError?: string;
   /** Whether project-local trust is active. */
   projectTrusted?: boolean;
 }
@@ -36,6 +38,8 @@ export interface FakeHost {
   cwd: string;
   /** One entry per confirm dialog the extension opened. */
   confirms: string[];
+  /** One entry per notification the extension sent, as `type: message`. */
+  notifications: string[];
   call(toolName: string, input: CustomToolCallEvent["input"]): Promise<ToolCallEventResult | void>;
 }
 
@@ -51,6 +55,7 @@ export function startExtension(options: FakeHostOptions): FakeHost {
   }
 
   const confirms: string[] = [];
+  const notifications: string[] = [];
   const ctx: FakeContext = {
     hasUI: options.hasUI ?? false,
     cwd,
@@ -58,7 +63,11 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     ui: {
       confirm: async (title, message) => {
         confirms.push(`${title}: ${message}`);
+        if (options.confirmError !== undefined) throw new Error(options.confirmError);
         return options.answer ?? false;
+      },
+      notify: (message, type) => {
+        notifications.push(`${type ?? "info"}: ${message}`);
       },
     },
   };
@@ -75,6 +84,7 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     agentDir,
     cwd,
     confirms,
+    notifications,
     call: async (toolName, input) => {
       if (handler === undefined) throw new Error("the extension registered no tool_call handler");
       const event: ToolCallEvent = { type: "tool_call", toolCallId: "call-1", toolName, input };
