@@ -8,6 +8,7 @@ import type {
   ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
 import start, {
+  type CommandHandler,
   type PermissionContext,
   type PermissionHandler,
   type PermissionHost,
@@ -73,9 +74,16 @@ export interface FakeHost {
    * A hidden entry contributes no line, as it does in the real transcript.
    */
   transcript(expanded?: boolean): string[];
+  /**
+   * The lines the human has read so far. The host prints a line once, when the
+   * entry arrives, and it redraws nothing after that.
+   */
+  screen: string[];
   call(toolName: string, input: CustomToolCallEvent["input"]): Promise<ToolCallEventResult | void>;
   /** Fire the session start event, which the host sends once per session. */
   sessionStart(reason?: SessionStartEvent["reason"]): Promise<void>;
+  /** Run the registered command with one argument string, as the human does. */
+  command(args: string): Promise<void>;
 }
 
 /**
@@ -144,21 +152,41 @@ export function startExtension(options: FakeHostOptions): FakeHost {
   // The real host holds an unpersisted entry in memory and writes no file. A
   // test reads the record, so the fake drops the entry instead.
   const entries: AppendedEntry[] = [...(options.storedEntries ?? [])];
+  const screen: string[] = [];
   const renderers = new Map<string, PermissionRenderer>();
-  const pi: PermissionHost = {
-    on: register,
-    appendEntry: (customType, data) => {
-      if (options.persisted ?? true) entries.push({ customType, data });
-    },
-    registerEntryRenderer: (customType, renderer) => {
-      renderers.set(customType, renderer);
-    },
-  };
-  start(pi);
 
   // The real theme wraps a line in terminal colours, which a human reads as
   // plain text. So the fake theme returns the text itself.
   const theme: PermissionTheme = { fg: (_color, text) => text };
+
+  /** The lines one entry prints now. A hidden entry prints nothing. */
+  function render({ customType, data }: AppendedEntry, expanded: boolean): string[] {
+    const renderer = renderers.get(customType);
+    if (renderer === undefined) {
+      throw new Error(`the extension registered no renderer for ${customType}`);
+    }
+    const component = renderer({ customType, data }, { expanded }, theme);
+    // The width is wide enough that no line wraps, and the component pads
+    // every line to it.
+    return component === undefined ? [] : component.render(200).map((line) => line.trim());
+  }
+
+  let command: CommandHandler | undefined;
+  const pi: PermissionHost = {
+    on: register,
+    appendEntry: (customType, data) => {
+      if (!(options.persisted ?? true)) return;
+      entries.push({ customType, data });
+      screen.push(...render({ customType, data }, false));
+    },
+    registerEntryRenderer: (customType, renderer) => {
+      renderers.set(customType, renderer);
+    },
+    registerCommand: (_name, options) => {
+      command = options.handler;
+    },
+  };
+  start(pi);
 
   return {
     agentDir,
@@ -166,17 +194,8 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     confirms,
     notifications,
     entries,
-    transcript: (expanded = false) =>
-      entries.flatMap(({ customType, data }) => {
-        const renderer = renderers.get(customType);
-        if (renderer === undefined) {
-          throw new Error(`the extension registered no renderer for ${customType}`);
-        }
-        const component = renderer({ customType, data }, { expanded }, theme);
-        // The width is wide enough that no line wraps, and the component pads
-        // every line to it.
-        return component === undefined ? [] : component.render(200).map((line) => line.trim());
-      }),
+    screen,
+    transcript: (expanded = false) => entries.flatMap((entry) => render(entry, expanded)),
     call: async (toolName, input) => {
       if (toolCall === undefined) throw new Error("the extension registered no tool_call handler");
       const event: ToolCallEvent = { type: "tool_call", toolCallId: "call-1", toolName, input };
@@ -189,6 +208,11 @@ export function startExtension(options: FakeHostOptions): FakeHost {
       }
       process.env[ENV_AGENT_DIR] = agentDir;
       await sessionStart({ type: "session_start", reason: reason ?? "startup" }, ctx);
+    },
+    command: async (args) => {
+      if (command === undefined) throw new Error("the extension registered no command");
+      process.env[ENV_AGENT_DIR] = agentDir;
+      await command(args, ctx);
     },
   };
 }
