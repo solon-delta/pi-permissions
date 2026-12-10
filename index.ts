@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  CONFIG_DIR_NAME,
   getAgentDir,
   type SessionStartEvent,
   type ToolCallEvent,
@@ -9,7 +10,9 @@ import { decide, unmatchedToolRegexes, type Verdict } from "./src/decide.ts";
 import {
   type Decision,
   defaultDecisionOf,
+  loadProjectSettings,
   loadSettings,
+  mergeSettings,
   normalizePatterns,
   type PathPatterns,
   SETTINGS_FILE_NAME,
@@ -22,6 +25,8 @@ export interface PermissionContext {
   hasUI: boolean;
   /** The working directory, which a relative path pattern is relative to. */
   cwd: string;
+  /** Whether the human trusts this project, which gates the project file. */
+  isProjectTrusted(): boolean;
   ui: {
     confirm(title: string, message: string): Promise<boolean>;
     notify(message: string, type?: "info" | "warning" | "error"): void;
@@ -65,33 +70,53 @@ async function resolveAsk(
   return fallback === "allow" ? "allow" : "deny";
 }
 
-/** The settings file and the normalized form of its path patterns. */
+/** The merged policy, the normalized patterns, and the load-time warnings. */
 interface Loaded {
   settings: Settings;
   pathPatterns: PathPatterns;
+  toolCollisions: string[];
+}
+
+/**
+ * Merge the user file with the project file. A cloned repository must not
+ * widen the policy, so the project file is read under project trust only.
+ */
+function loadBoth(ctx: PermissionContext): Loaded {
+  const user = loadSettings(join(getAgentDir(), SETTINGS_FILE_NAME));
+  const project = ctx.isProjectTrusted()
+    ? loadProjectSettings(join(ctx.cwd, CONFIG_DIR_NAME, SETTINGS_FILE_NAME))
+    : {};
+  const { settings, toolCollisions } = mergeSettings(user, project);
+  return { settings, pathPatterns: normalizePatterns(settings, ctx.cwd), toolCollisions };
 }
 
 export default function (pi: PermissionHost) {
-  let settings: Settings | undefined;
-  let pathPatterns: PathPatterns | undefined;
+  let loaded: Loaded | undefined;
   // The name of every tool that warned already. A warning on every call of one
   // tool would flood the session, so each tool warns once.
   const warnedTools = new Set<string>();
 
-  /** The settings file, read once per session and held for every later call. */
+  /** The settings, read once per session and held for every later call. */
   function load(ctx: PermissionContext): Loaded {
-    const read = (settings ??= loadSettings(join(getAgentDir(), SETTINGS_FILE_NAME)));
-    const patterns = (pathPatterns ??= normalizePatterns(read, ctx.cwd));
-    return { settings: read, pathPatterns: patterns };
+    return (loaded ??= loadBoth(ctx));
   }
 
   // A rule that names no tool in scope decides nothing, so the human hears
   // about it once, before the first call.
   pi.on("session_start", async (_event, ctx) => {
     try {
-      for (const tool of unmatchedToolRegexes(load(ctx).settings)) {
+      const { settings, toolCollisions } = load(ctx);
+      for (const tool of unmatchedToolRegexes(settings)) {
         ctx.ui.notify(
           `pi-permissions: the rule tool "${tool}" matches no tool in scope`,
+          "warning",
+        );
+      }
+      // Two files declare one custom tool, and the human reads only one of the
+      // two entries in the walk. So the collision needs a word.
+      for (const tool of toolCollisions) {
+        ctx.ui.notify(
+          `pi-permissions: the project file redefines the tool "${tool}", so the user entry wins`,
           "warning",
         );
       }

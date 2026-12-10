@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -16,10 +16,13 @@ import start, {
 
 const ENV_AGENT_DIR = "PI_CODING_AGENT_DIR";
 const SETTINGS_FILE_NAME = "pi-permissions.json";
+const CONFIG_DIR_NAME = ".pi";
 
 export interface FakeHostOptions {
-  /** The settings file content, written verbatim. No file when absent. */
+  /** The user settings file content, written verbatim. No file when absent. */
   settings?: string;
+  /** The project settings file content, written into the working directory. */
+  projectSettings?: string;
   /** Whether dialog-capable UI is available. */
   hasUI?: boolean;
   /** The human's answer to every confirm dialog. */
@@ -56,6 +59,11 @@ export function startExtension(options: FakeHostOptions): FakeHost {
   const cwd = mkdtempSync(join(tmpdir(), "pi-permissions-cwd-"));
   if (options.settings !== undefined) {
     writeFileSync(join(agentDir, SETTINGS_FILE_NAME), options.settings);
+  }
+  if (options.projectSettings !== undefined) {
+    const configDir = join(cwd, CONFIG_DIR_NAME);
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, SETTINGS_FILE_NAME), options.projectSettings);
   }
 
   const confirms: string[] = [];
