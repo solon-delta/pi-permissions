@@ -55,6 +55,7 @@ const SettingsFile = Type.Object(
 );
 
 export type Decision = Static<typeof DecisionWord>;
+export type Verbosity = Static<typeof Verbosity>;
 export type ToolEntry = Static<typeof ToolEntry>;
 export type Rule = Static<typeof RuleEntry>;
 export type Settings = Static<typeof SettingsFile>;
@@ -76,6 +77,11 @@ export class SettingsError extends Error {
 /** The decision for a call that no rule matched. The shipped word is ask. */
 export function defaultDecisionOf(settings: Settings): Decision {
   return settings.defaultDecision ?? "ask";
+}
+
+/** The level that says which decisions print. The shipped level is normal. */
+export function verbosityOf(settings: Settings): Verbosity {
+  return settings.verbosity ?? "normal";
 }
 
 /**

@@ -35,6 +35,7 @@ test("a matched deny rule writes a decision entry with the rule verbatim", async
   assert.deepEqual(decisions(host.entries), [
     {
       toolCallId: "call-1",
+      toolName: "peek",
       decision: "deny",
       decidedBy: "rule",
       ruleSource: "user",
@@ -54,6 +55,7 @@ test("a matched allow rule writes a decision entry with the matched snippet", as
   assert.deepEqual(decisions(host.entries), [
     {
       toolCallId: "call-1",
+      toolName: "bash",
       decision: "allow",
       decidedBy: "rule",
       ruleSource: "user",
@@ -74,6 +76,7 @@ test("a path rule records the normalized value", async () => {
   assert.deepEqual(decisions(host.entries), [
     {
       toolCallId: "call-1",
+      toolName: "read",
       decision: "deny",
       decidedBy: "rule",
       ruleSource: "user",
@@ -98,6 +101,7 @@ test("a human answer records decidedBy user", async () => {
   assert.deepEqual(decisions(host.entries), [
     {
       toolCallId: "call-1",
+      toolName: "peek",
       decision: "allow",
       decidedBy: "user",
       ruleSource: "user",
@@ -122,6 +126,7 @@ test("a matched ask rule with no dialog records decidedBy ask-no-ui", async () =
   assert.deepEqual(decisions(host.entries), [
     {
       toolCallId: "call-1",
+      toolName: "peek",
       decision: "deny",
       decidedBy: "ask-no-ui",
       ruleSource: "user",
@@ -143,7 +148,7 @@ test("a default decision records decidedBy default and no rule source", async ()
 
   // No rule decided the call, so the entry names neither a rule nor a file.
   assert.deepEqual(decisions(host.entries), [
-    { toolCallId: "call-1", decision: "deny", decidedBy: "default" },
+    { toolCallId: "call-1", toolName: "peek", decision: "deny", decidedBy: "default" },
   ]);
 });
 
@@ -159,6 +164,7 @@ test("a project rule records the project file as its source", async () => {
   assert.deepEqual(decisions(host.entries), [
     {
       toolCallId: "call-1",
+      toolName: "peek",
       decision: "allow",
       decidedBy: "rule",
       ruleSource: "project",

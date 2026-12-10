@@ -13,6 +13,7 @@
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^0.84.4",
+    "@earendil-works/pi-tui": "^0.84.4",
     "@oxlint/plugins": "1.80.0",
     "@types/node": "^26.0.0",
     "@types/picomatch": "^4.0.3",
