@@ -18,6 +18,7 @@ import {
   SETTINGS_FILE_NAME,
   type Settings,
   SettingsError,
+  writeShippedSettings,
 } from "./src/settings.ts";
 
 /** The part of the host context this extension reads. */
@@ -113,8 +114,19 @@ export default function (pi: PermissionHost) {
   }
 
   // A rule that names no tool in scope decides nothing, so the human hears
-  // about it once, before the first call.
+  // about it once, before the first call. The first-run write runs here too,
+  // so no tool call ever waits on disk.
   pi.on("session_start", async (_event, ctx) => {
+    const path = join(getAgentDir(), SETTINGS_FILE_NAME);
+    try {
+      writeShippedSettings(path);
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      // The permission system then holds no rule, so every call in scope asks.
+      // The human needs the word, because that is not the shipped policy.
+      ctx.ui.notify(`pi-permissions could not write ${path}: ${cause}`, "warning");
+    }
+
     try {
       const { settings, toolCollisions } = load(ctx);
       for (const tool of unmatchedToolRegexes(settings)) {

@@ -21,6 +21,8 @@ const CONFIG_DIR_NAME = ".pi";
 export interface FakeHostOptions {
   /** The user settings file content, written verbatim. No file when absent. */
   settings?: string;
+  /** The agent directory. A fresh temporary directory when absent. */
+  agentDir?: string;
   /** The project settings file content, written into the working directory. */
   projectSettings?: string;
   /** Whether dialog-capable UI is available. */
@@ -66,7 +68,7 @@ export function ofType(
  * in a temporary directory, so no filesystem call is faked.
  */
 export function startExtension(options: FakeHostOptions): FakeHost {
-  const agentDir = mkdtempSync(join(tmpdir(), "pi-permissions-agent-"));
+  const agentDir = options.agentDir ?? mkdtempSync(join(tmpdir(), "pi-permissions-agent-"));
   const cwd = mkdtempSync(join(tmpdir(), "pi-permissions-cwd-"));
   if (options.settings !== undefined) {
     writeFileSync(join(agentDir, SETTINGS_FILE_NAME), options.settings);
