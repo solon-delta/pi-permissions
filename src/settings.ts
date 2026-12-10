@@ -63,7 +63,15 @@ export type Settings = Static<typeof SettingsFile>;
 export type PathPatterns = ReadonlyMap<string, string>;
 
 /** A fault in what the human wrote, as opposed to a fault in this extension. */
-export class SettingsError extends Error {}
+export class SettingsError extends Error {
+  /** The file that holds the fault. A fault in a rule names no file. */
+  readonly file: string | undefined;
+
+  constructor(message: string, file?: string) {
+    super(message);
+    this.file = file;
+  }
+}
 
 /** The decision for a call that no rule matched. The shipped word is ask. */
 export function defaultDecisionOf(settings: Settings): Decision {
@@ -96,20 +104,20 @@ export function loadSettings(path: string): Settings {
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
-    throw new SettingsError(`${path}: ${cause}`);
+    throw new SettingsError(`${path}: ${cause}`, path);
   }
 
   if (!Check(SettingsFile, parsed)) {
     const [first] = Errors(SettingsFile, parsed);
     const key = first?.instancePath === "" ? "(root)" : first?.instancePath;
-    throw new SettingsError(`${path}: ${key} ${first?.message ?? "is invalid"}`);
+    throw new SettingsError(`${path}: ${key} ${first?.message ?? "is invalid"}`, path);
   }
 
   // The tools section declares a custom tool only. A built-in name there is a
   // load error, so nobody weakens a built-in entry without a word.
   for (const name of Object.keys(parsed.tools ?? {})) {
     if (BUILTIN_TOOLS.has(name)) {
-      throw new SettingsError(`${path}: tools.${name} names a built-in tool`);
+      throw new SettingsError(`${path}: tools.${name} names a built-in tool`, path);
     }
   }
   return parsed;
@@ -216,7 +224,7 @@ export function loadProjectSettings(path: string): Settings {
   const settings = loadSettings(path);
   for (const key of USER_ONLY_KEYS) {
     if (settings[key] !== undefined) {
-      throw new SettingsError(`${path}: ${key} belongs to the user file only`);
+      throw new SettingsError(`${path}: ${key} belongs to the user file only`, path);
     }
   }
   return settings;
@@ -226,6 +234,11 @@ export function loadProjectSettings(path: string): Settings {
 export interface Merged {
   settings: Settings;
   toolCollisions: string[];
+  /**
+   * Every rule the project file supplied. The merge drops the file a rule came
+   * from, and the session record names it, because two files may hold one rule.
+   */
+  projectRules: ReadonlySet<Rule>;
 }
 
 /**
@@ -235,7 +248,9 @@ export interface Merged {
  */
 export function mergeSettings(user: Settings, project: Settings): Merged {
   const rules: NonNullable<Settings["rules"]> = {};
+  const projectRules = new Set<Rule>();
   for (const group of DECISION_GROUPS) {
+    for (const rule of project.rules?.[group] ?? []) projectRules.add(rule);
     const merged = [...(user.rules?.[group] ?? []), ...(project.rules?.[group] ?? [])];
     if (merged.length > 0) rules[group] = merged;
   }
@@ -244,5 +259,6 @@ export function mergeSettings(user: Settings, project: Settings): Merged {
     toolCollisions: Object.keys(project.tools ?? {}).filter(
       (name) => user.tools?.[name] !== undefined,
     ),
+    projectRules,
   };
 }
