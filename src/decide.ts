@@ -20,6 +20,8 @@ const CallInput = Type.Record(Type.String(), Type.Unknown());
 
 export interface Verdict {
   decision: Decision;
+  /** The declared argument the call did not supply as a string, if any. */
+  missingArgument?: string;
   /** Absent when the default decision or a built-in deny decided the call. */
   rule?: Rule;
   /** The value the rule matched, absent when the rule carries no pattern. */
@@ -58,6 +60,21 @@ function toolMatches(rule: Rule, toolName: string): boolean {
     throw new SettingsError(`the tool regex "${rule.tool}" does not compile: ${cause}`);
   }
   return tool.test(toolName);
+}
+
+/**
+ * Every rule tool regex that names no tool in scope. Such a rule decides no
+ * call, so a typo in it would pass unseen without a word at session start.
+ */
+export function unmatchedToolRegexes(settings: Settings): string[] {
+  const inScope = [...BUILTIN_TOOLS.keys(), ...Object.keys(settings.tools ?? {})];
+  const unmatched = new Set<string>();
+  for (const group of DECISION_GROUPS) {
+    for (const rule of settings.rules?.[group] ?? []) {
+      if (!inScope.some((toolName) => toolMatches(rule, toolName))) unmatched.add(rule.tool);
+    }
+  }
+  return [...unmatched];
 }
 
 /** One rule of a group, paired with the operator test its pattern compiles to. */
@@ -157,9 +174,16 @@ export async function decide(
   const entry = BUILTIN_TOOLS.get(toolName) ?? settings.tools?.[toolName];
   if (entry === undefined) return fallback;
 
+  // A call in scope that supplies no string there yields no value, so every
+  // pattern rule misses it. The tool entry names the wrong argument, and only
+  // the human can correct that, so the verdict carries the name onward.
+  const argument = stringArgument(input, entry.arg);
+  const missing: Pick<Verdict, "missingArgument"> = {};
+  if (argument === undefined) missing.missingArgument = entry.arg;
+
   let values: string[];
   try {
-    values = await valuesOf(entry, stringArgument(input, entry.arg), cwd);
+    values = await valuesOf(entry, argument, cwd);
   } catch (error) {
     // A built-in deny runs before any rule, so no rule and no setting switches
     // it off. It is a refusal, not a fault, so the loop keeps running.
@@ -175,7 +199,7 @@ export async function decide(
     // A rule with no pattern switches the whole tool on or off, so it needs no
     // value from the call, and it covers every value of the allow quantifier.
     const open = inScope.find((rule) => rule.pattern === undefined);
-    if (open !== undefined) return { decision, rule: open };
+    if (open !== undefined) return { decision, rule: open, ...missing };
 
     const group = inScope.flatMap((rule) =>
       rule.pattern === undefined
@@ -184,7 +208,7 @@ export async function decide(
     );
     const matched =
       decision === "allow" ? matchEveryValue(group, values) : matchAnyValue(group, values);
-    if (matched !== undefined) return { decision, ...matched };
+    if (matched !== undefined) return { decision, ...matched, ...missing };
   }
-  return fallback;
+  return { ...fallback, ...missing };
 }
