@@ -48,6 +48,12 @@ export type SessionStartHandler = (
   ctx: PermissionContext,
 ) => Promise<void>;
 
+/**
+ * One run of the extension's command. The argument string arrives verbatim,
+ * and the host reads no value from the result.
+ */
+export type CommandHandler = (args: string, ctx: PermissionContext) => Promise<void>;
+
 /** The part of the TUI theme a decision line colours itself with. */
 export interface PermissionTheme {
   fg(color: string, text: string): string;
@@ -77,6 +83,8 @@ export interface PermissionHost {
   appendEntry(customType: string, data: RecordEntry): void;
   /** Register the printer of one entry type. The host replays it on a resume. */
   registerEntryRenderer(customType: string, renderer: PermissionRenderer): void;
+  /** Register one slash command. The name carries no slash. */
+  registerCommand(name: string, options: { description: string; handler: CommandHandler }): void;
 }
 
 /** The two entry types this extension writes into the session record. */
@@ -184,6 +192,11 @@ function loadBoth(ctx: PermissionContext): Loaded {
 /** The three levels in strictness order, so an index says which lines print. */
 const LEVELS: readonly Verbosity[] = ["quiet", "normal", "verbose"];
 
+/** Whether one word of the human names a level. */
+function isVerbosity(word: string): word is Verbosity {
+  return LEVELS.some((level) => level === word);
+}
+
 /**
  * The lowest level that prints one entry. An error prints at every level,
  * because a hidden error hides a blocked call. A deny prints at every level
@@ -245,6 +258,28 @@ export default function (pi: PermissionHost) {
     return new Text(text, 1, 0);
   };
   for (const type of [DECISION_ENTRY, ERROR_ENTRY]) pi.registerEntryRenderer(type, renderer);
+
+  // The human debugs a rule with this command, so no edit of the file is
+  // needed. The command writes no file, so a restart reads the file level
+  // again.
+  pi.registerCommand("permissions-verbosity", {
+    description: "Set the level of the permission lines for this session",
+    handler: async (args, ctx) => {
+      const word = args.trim();
+      if (word === "") {
+        ctx.ui.notify(`pi-permissions verbosity is ${verbosity}`, "info");
+        return;
+      }
+      if (!isVerbosity(word)) {
+        ctx.ui.notify("pi-permissions verbosity takes quiet, normal, or verbose", "error");
+        return;
+      }
+      verbosity = word;
+      // The host exposes no call that redraws the transcript, so the new level
+      // reaches later lines only.
+      ctx.ui.notify(`pi-permissions verbosity is now ${word}`, "info");
+    },
+  });
 
   /** Record one error, so a blocked call states its cause in the record too. */
   function recordError(message: string, file: string | undefined): void {
