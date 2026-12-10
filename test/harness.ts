@@ -11,6 +11,8 @@ import start, {
   type PermissionContext,
   type PermissionHandler,
   type PermissionHost,
+  type PermissionRenderer,
+  type PermissionTheme,
   type RecordEntry,
   type SessionStartHandler,
 } from "../index.ts";
@@ -39,6 +41,11 @@ export interface FakeHostOptions {
    * so the fake host drops every appended entry.
    */
   persisted?: boolean;
+  /**
+   * The entries a previous session left in the record. A resumed session starts
+   * with these, and the host replays the renderer over them.
+   */
+  storedEntries?: readonly AppendedEntry[];
 }
 
 /** One entry the extension appended to the session record. */
@@ -61,6 +68,11 @@ export interface FakeHost {
   notifications: string[];
   /** The session record, which holds one entry per append the extension made. */
   entries: AppendedEntry[];
+  /**
+   * The transcript, which is one trimmed line per entry the renderer printed.
+   * A hidden entry contributes no line, as it does in the real transcript.
+   */
+  transcript(expanded?: boolean): string[];
   call(toolName: string, input: CustomToolCallEvent["input"]): Promise<ToolCallEventResult | void>;
   /** Fire the session start event, which the host sends once per session. */
   sessionStart(reason?: SessionStartEvent["reason"]): Promise<void>;
@@ -131,14 +143,22 @@ export function startExtension(options: FakeHostOptions): FakeHost {
 
   // The real host holds an unpersisted entry in memory and writes no file. A
   // test reads the record, so the fake drops the entry instead.
-  const entries: AppendedEntry[] = [];
+  const entries: AppendedEntry[] = [...(options.storedEntries ?? [])];
+  const renderers = new Map<string, PermissionRenderer>();
   const pi: PermissionHost = {
     on: register,
     appendEntry: (customType, data) => {
       if (options.persisted ?? true) entries.push({ customType, data });
     },
+    registerEntryRenderer: (customType, renderer) => {
+      renderers.set(customType, renderer);
+    },
   };
   start(pi);
+
+  // The real theme wraps a line in terminal colours, which a human reads as
+  // plain text. So the fake theme returns the text itself.
+  const theme: PermissionTheme = { fg: (_color, text) => text };
 
   return {
     agentDir,
@@ -146,6 +166,17 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     confirms,
     notifications,
     entries,
+    transcript: (expanded = false) =>
+      entries.flatMap(({ customType, data }) => {
+        const renderer = renderers.get(customType);
+        if (renderer === undefined) {
+          throw new Error(`the extension registered no renderer for ${customType}`);
+        }
+        const component = renderer({ customType, data }, { expanded }, theme);
+        // The width is wide enough that no line wraps, and the component pads
+        // every line to it.
+        return component === undefined ? [] : component.render(200).map((line) => line.trim());
+      }),
     call: async (toolName, input) => {
       if (toolCall === undefined) throw new Error("the extension registered no tool_call handler");
       const event: ToolCallEvent = { type: "tool_call", toolCallId: "call-1", toolName, input };

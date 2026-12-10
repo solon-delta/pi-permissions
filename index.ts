@@ -6,6 +6,7 @@ import {
   type ToolCallEvent,
   type ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
+import { type Component, Text } from "@earendil-works/pi-tui";
 import { decide, unmatchedToolRegexes, type Verdict } from "./src/decide.ts";
 import {
   type Decision,
@@ -19,6 +20,8 @@ import {
   SETTINGS_FILE_NAME,
   type Settings,
   SettingsError,
+  type Verbosity,
+  verbosityOf,
   writeShippedSettings,
 } from "./src/settings.ts";
 
@@ -45,12 +48,35 @@ export type SessionStartHandler = (
   ctx: PermissionContext,
 ) => Promise<void>;
 
+/** The part of the TUI theme a decision line colours itself with. */
+export interface PermissionTheme {
+  fg(color: string, text: string): string;
+}
+
+/** The part of a stored session entry the renderer reads. */
+export interface PermissionEntry {
+  customType: string;
+  data?: RecordEntry;
+}
+
+/**
+ * One line of the transcript. The collapsed form and the expanded form share
+ * this one function, and a hidden line returns nothing.
+ */
+export type PermissionRenderer = (
+  entry: PermissionEntry,
+  options: { expanded: boolean },
+  theme: PermissionTheme,
+) => Component | undefined;
+
 /** The part of the host extension API this extension uses. */
 export interface PermissionHost {
   on(event: "tool_call", handler: PermissionHandler): void;
   on(event: "session_start", handler: SessionStartHandler): void;
   /** Append one session entry. The host supplies the id and the timestamp. */
   appendEntry(customType: string, data: RecordEntry): void;
+  /** Register the printer of one entry type. The host replays it on a resume. */
+  registerEntryRenderer(customType: string, renderer: PermissionRenderer): void;
 }
 
 /** The two entry types this extension writes into the session record. */
@@ -63,6 +89,8 @@ const ERROR_ENTRY = "pi-permissions:error";
  */
 export interface DecisionEntry {
   toolCallId: string;
+  /** The tool the call named. The rule's own `tool` key holds a regex instead. */
+  toolName: string;
   /** The resolved verdict, which is allow or deny. An ask is already answered. */
   decision: "allow" | "deny";
   decidedBy: "rule" | "user" | "default" | "ask-no-ui";
@@ -153,16 +181,70 @@ function loadBoth(ctx: PermissionContext): Loaded {
   };
 }
 
+/** The three levels in strictness order, so an index says which lines print. */
+const LEVELS: readonly Verbosity[] = ["quiet", "normal", "verbose"];
+
+/**
+ * The lowest level that prints one entry. An error prints at every level,
+ * because a hidden error hides a blocked call. A deny prints at every level
+ * too, for the same reason.
+ *
+ * An ask already cost the human a dialog, so it sits one level below a silent
+ * allow. The record names an answered ask rule `user`, and it names an
+ * answered ask default `default`, so the second case reads as a plain allow.
+ */
+function lowestLevel(entry: RecordEntry): Verbosity {
+  if (!("decision" in entry)) return "quiet";
+  if (entry.decision === "deny") return "quiet";
+  return entry.decidedBy === "user" ? "normal" : "verbose";
+}
+
+/**
+ * The text of one decision line. It never repeats the tool call, which the
+ * transcript already shows above it, so the matched value stays in the record.
+ */
+function decisionText(entry: DecisionEntry, expanded: boolean, theme: PermissionTheme): string {
+  const word = theme.fg(entry.decision === "deny" ? "error" : "success", entry.decision);
+  let line = `pi-permissions ${word} ${entry.toolName}`;
+  if (entry.rule?.message !== undefined) line += `: ${entry.rule.message}`;
+  if (!expanded) return line;
+  // The expanded form names the rule, so the human finds it in the file.
+  if (entry.rule === undefined) return `${line} ${theme.fg("dim", "(the default decision)")}`;
+  const pattern = entry.rule.pattern === undefined ? "" : `, pattern "${entry.rule.pattern}"`;
+  return `${line} ${theme.fg("dim", `(tool "${entry.rule.tool}"${pattern})`)}`;
+}
+
 export default function (pi: PermissionHost) {
   let loaded: Loaded | undefined;
+  // The level the human set in the file. The renderer runs before the first
+  // tool call on a resume, so it starts at the shipped level.
+  let verbosity: Verbosity = "normal";
   // The name of every tool that warned already. A warning on every call of one
   // tool would flood the session, so each tool warns once.
   const warnedTools = new Set<string>();
 
   /** The settings, read once per session and held for every later call. */
   function load(ctx: PermissionContext): Loaded {
-    return (loaded ??= loadBoth(ctx));
+    if (loaded === undefined) {
+      loaded = loadBoth(ctx);
+      verbosity = verbosityOf(loaded.settings);
+    }
+    return loaded;
   }
+
+  // One renderer prints both entry types, because both lines share a shape. A
+  // level change reaches later lines only, since the host redraws nothing.
+  const renderer: PermissionRenderer = (entry, { expanded }, theme) => {
+    const data = entry.data;
+    if (data === undefined) return undefined;
+    if (LEVELS.indexOf(verbosity) < LEVELS.indexOf(lowestLevel(data))) return undefined;
+    const text =
+      "decision" in data
+        ? decisionText(data, expanded, theme)
+        : `pi-permissions ${theme.fg("error", "error")}: ${data.message}`;
+    return new Text(text, 1, 0);
+  };
+  for (const type of [DECISION_ENTRY, ERROR_ENTRY]) pi.registerEntryRenderer(type, renderer);
 
   /** Record one error, so a blocked call states its cause in the record too. */
   function recordError(message: string, file: string | undefined): void {
@@ -237,6 +319,7 @@ export default function (pi: PermissionHost) {
       // too-wide allow is the case the record exists for.
       const entry: DecisionEntry = {
         toolCallId: event.toolCallId,
+        toolName: event.toolName,
         decision: decision === "allow" ? "allow" : "deny",
         decidedBy: decidedBy(verdict, ctx.hasUI),
       };
