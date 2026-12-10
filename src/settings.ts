@@ -113,3 +113,46 @@ export function loadSettings(path: string): Settings {
   }
   return parsed;
 }
+
+/** The two keys the user owns alone. A repository must change neither one. */
+const USER_ONLY_KEYS = ["defaultDecision", "verbosity"] as const;
+
+/**
+ * Read and validate the project file. The schema is shared with the user file,
+ * so a user-only key is a separate step after the schema check. A repository
+ * that names one would open every tool, or rewrite the human's transcript.
+ */
+export function loadProjectSettings(path: string): Settings {
+  const settings = loadSettings(path);
+  for (const key of USER_ONLY_KEYS) {
+    if (settings[key] !== undefined) {
+      throw new SettingsError(`${path}: ${key} belongs to the user file only`);
+    }
+  }
+  return settings;
+}
+
+/** The merged policy, with the name of every tool entry both files declare. */
+export interface Merged {
+  settings: Settings;
+  toolCollisions: string[];
+}
+
+/**
+ * Merge the two files. Each decision group concatenates, and the deny group
+ * still runs first, so a user deny beats a project allow. The tools sections
+ * take a union by key, and the user entry wins a collision.
+ */
+export function mergeSettings(user: Settings, project: Settings): Merged {
+  const rules: NonNullable<Settings["rules"]> = {};
+  for (const group of DECISION_GROUPS) {
+    const merged = [...(user.rules?.[group] ?? []), ...(project.rules?.[group] ?? [])];
+    if (merged.length > 0) rules[group] = merged;
+  }
+  return {
+    settings: { ...user, tools: { ...project.tools, ...user.tools }, rules },
+    toolCollisions: Object.keys(project.tools ?? {}).filter(
+      (name) => user.tools?.[name] !== undefined,
+    ),
+  };
+}
