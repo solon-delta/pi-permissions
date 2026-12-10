@@ -23,6 +23,7 @@ export interface PermissionContext {
   cwd: string;
   ui: {
     confirm(title: string, message: string): Promise<boolean>;
+    notify(message: string, type?: "info" | "warning" | "error"): void;
   };
 }
 
@@ -83,14 +84,16 @@ export default function (pi: PermissionHost) {
       };
     } catch (error) {
       const cause = error instanceof Error ? error.message : String(error);
+      // The wording states that the block is an error, so the human and the
+      // model never read a crash as a refusal of the call.
+      const reason = `pi-permissions error, not a refusal: ${cause}`;
+      // The human hears of every permission error, because a silent error
+      // looks like a policy that blocks the work.
+      ctx.ui.notify(reason, "error");
       // A fault in the settings file blocks the call and leaves the loop
       // running, so the human can fix the file. Any other error is a fault in
       // this extension, and it ends the loop.
-      return {
-        block: true,
-        reason: `pi-permissions failed: ${cause}`,
-        terminate: !(error instanceof SettingsError),
-      };
+      return { block: true, reason, terminate: !(error instanceof SettingsError) };
     }
   });
 }

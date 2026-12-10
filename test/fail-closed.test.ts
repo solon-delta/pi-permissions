@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { startExtension } from "./harness.ts";
+
+/** A file that sends every `peek` call to the ask dialog. */
+const ASKS_EVERY_CALL = `{
+  "tools": { "peek": { "arg": "path", "operator": "glob" } },
+  "rules": { "ask": [{ "tool": "peek" }] }
+}`;
+
+test("a thrown host call blocks, terminates, and notifies the human", async () => {
+  const host = startExtension({
+    settings: ASKS_EVERY_CALL,
+    hasUI: true,
+    confirmError: "the dialog is gone",
+  });
+
+  const result = await host.call("peek", { path: "/a" });
+
+  assert.equal(result?.block, true);
+  assert.equal(result?.terminate, true);
+  assert.equal(host.notifications.length, 1);
+  assert.match(host.notifications[0] ?? "", /the dialog is gone/);
+  // A crash is no refusal, so the wording says so.
+  assert.match(result?.reason ?? "", /pi-permissions error, not a refusal/);
+});
+
+test("a broken file blocks every call and notifies every time", async () => {
+  const host = startExtension({ settings: `{ "tools": }`, hasUI: true, answer: true });
+
+  const first = await host.call("peek", { path: "/a" });
+  const second = await host.call("peek", { path: "/b" });
+
+  assert.equal(first?.block, true);
+  assert.equal(second?.block, true);
+  // A fault in the file is the human's to fix, so the loop keeps running.
+  assert.equal(first?.terminate, false);
+  assert.match(first?.reason ?? "", /pi-permissions error, not a refusal/);
+  assert.match(first?.reason ?? "", /pi-permissions\.json/);
+  assert.match(first?.reason ?? "", /JSON/);
+  assert.equal(host.notifications.length, 2);
+});
+
+test("one bad rule rejects the whole file, so a valid allow rule does not apply", async () => {
+  const host = startExtension({
+    settings: `{
+      "tools": { "peek": { "arg": "path", "operator": "glob" } },
+      "rules": { "allow": [{ "tool": "peek", "pattern": "**" }], "deny": [{ "tool": 7 }] }
+    }`,
+  });
+
+  const result = await host.call("peek", { path: "/a" });
+
+  assert.equal(result?.block, true);
+});
+
+test("an unknown key names its path in the reason", async () => {
+  const host = startExtension({
+    settings: `{ "rules": { "deny": [{ "tool": "peek", "decision": "deny" }] } }`,
+  });
+
+  const result = await host.call("peek", { path: "/a" });
+
+  assert.match(result?.reason ?? "", /rules\/deny\/0\/decision/);
+});
