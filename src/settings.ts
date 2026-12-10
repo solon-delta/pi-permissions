@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { type Static, Type } from "typebox";
 import { Check, Errors } from "typebox/value";
 import { normalizePath } from "./paths.ts";
@@ -112,6 +113,95 @@ export function loadSettings(path: string): Settings {
     }
   }
   return parsed;
+}
+
+/** The six tools the path operator checks, as one regex for a rule. */
+const PATH_TOOLS = "read|edit|write|grep|find|ls";
+
+const CREDENTIAL_PATH = "a credential path is out of scope";
+const CREDENTIAL_TEXT = "a credential path is out of scope for a shell command";
+const ESCALATION = "privilege escalation is out of scope";
+const GIT_WRITE = "a git call that writes a file is out of scope";
+
+/** The directories that hold a key or a token of the human. */
+const SECRET_DIRS = "{ssh,aws,gnupg,kube,docker}";
+
+/** The git subcommands that overwrite or remove a file in the project. */
+const GIT_WRITES =
+  "{checkout,restore,reset,clean,rm,mv,stash,apply,am,cherry-pick,revert,merge,rebase,pull}";
+
+/** The git subcommands that only read, which the shipped policy allows. */
+const GIT_READS =
+  "{status,log,diff,show,blame,describe,shortlog,rev-parse,ls-files,ls-tree,cat-file}";
+
+/**
+ * The policy a fresh install starts from. It allows the four read-only tools
+ * and read-only git, and it denies the two cases this extension exists for,
+ * which are a credential path and privilege escalation.
+ *
+ * No allow rule names an interpreter, and none names `git grep`. An allowed
+ * interpreter reopens arbitrary execution, because the permission system never
+ * reads the script it runs. `git grep -O` runs a program too.
+ *
+ * Every shipped rule sits in the file, and none sits in code. A code layer
+ * would hide an allowed call from the file the human reads.
+ */
+export const SHIPPED_SETTINGS: Settings = {
+  tools: {},
+  rules: {
+    deny: [
+      { tool: PATH_TOOLS, pattern: `~/.${SECRET_DIRS}`, message: CREDENTIAL_PATH },
+      { tool: PATH_TOOLS, pattern: `~/.${SECRET_DIRS}/**`, message: CREDENTIAL_PATH },
+      { tool: PATH_TOOLS, pattern: "~/.config/{gh,gcloud}/**", message: CREDENTIAL_PATH },
+      {
+        tool: PATH_TOOLS,
+        pattern: "~/.{netrc,npmrc,pypirc,git-credentials}",
+        message: CREDENTIAL_PATH,
+      },
+      { tool: PATH_TOOLS, pattern: "**/.env*", message: CREDENTIAL_PATH },
+      { tool: PATH_TOOLS, pattern: "**/*.{pem,key,p12,pfx}", message: CREDENTIAL_PATH },
+
+      // A command carries the path as the author typed it, and no operator
+      // normalizes that text. So a bash rule matches the spelling instead.
+      { tool: "bash", pattern: `*.${SECRET_DIRS}/*`, message: CREDENTIAL_TEXT },
+      {
+        tool: "bash",
+        pattern: "*{.env,.netrc,.npmrc,.pypirc,.git-credentials,id_rsa,id_ed25519}*",
+        message: CREDENTIAL_TEXT,
+      },
+
+      // A program named by its full path is a different string, so every rule
+      // below names both forms. Bare `su` carries no argument.
+      { tool: "bash", pattern: "{sudo,sudoedit,doas,pkexec}*", message: ESCALATION },
+      { tool: "bash", pattern: "*/{sudo,sudoedit,doas,pkexec}*", message: ESCALATION },
+      { tool: "bash", pattern: "{su,*/su}", message: ESCALATION },
+      { tool: "bash", pattern: "{su,*/su} *", message: ESCALATION },
+      { tool: "bash", pattern: `git ${GIT_WRITES}*`, message: GIT_WRITE },
+      { tool: "bash", pattern: `*/git ${GIT_WRITES}*`, message: GIT_WRITE },
+    ],
+    allow: [
+      // These four tools read a path, and none of them writes a file or runs a
+      // program. Every deny rule above still beats this rule.
+      { tool: "read|grep|find|ls" },
+      { tool: "bash", pattern: `git ${GIT_READS}*` },
+    ],
+  },
+  defaultDecision: "ask",
+  verbosity: "normal",
+};
+
+/**
+ * Write the shipped policy when the user file is absent, and write nothing else
+ * ever. A later run reads what the human left there, so a deleted rule stays
+ * deleted and no key is back-filled.
+ *
+ * The project file is never written, because that path sits inside the
+ * repository of the human.
+ */
+export function writeShippedSettings(path: string): void {
+  if (existsSync(path)) return;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(SHIPPED_SETTINGS, null, 2)}\n`);
 }
 
 /** The two keys the user owns alone. A repository must change neither one. */
