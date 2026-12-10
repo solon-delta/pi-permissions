@@ -11,6 +11,7 @@ import start, {
   type PermissionContext,
   type PermissionHandler,
   type PermissionHost,
+  type RecordEntry,
   type SessionStartHandler,
 } from "../index.ts";
 
@@ -33,6 +34,17 @@ export interface FakeHostOptions {
   confirmError?: string;
   /** Whether project-local trust is active. */
   projectTrusted?: boolean;
+  /**
+   * Whether the session writes a file. An unpersisted session keeps no record,
+   * so the fake host drops every appended entry.
+   */
+  persisted?: boolean;
+}
+
+/** One entry the extension appended to the session record. */
+export interface AppendedEntry {
+  customType: string;
+  data: RecordEntry;
 }
 
 interface FakeContext extends PermissionContext {
@@ -47,6 +59,8 @@ export interface FakeHost {
   confirms: string[];
   /** One entry per notification the extension sent, as `type: message`. */
   notifications: string[];
+  /** The session record, which holds one entry per append the extension made. */
+  entries: AppendedEntry[];
   call(toolName: string, input: CustomToolCallEvent["input"]): Promise<ToolCallEventResult | void>;
   /** Fire the session start event, which the host sends once per session. */
   sessionStart(reason?: SessionStartEvent["reason"]): Promise<void>;
@@ -115,7 +129,15 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     }
   }
 
-  const pi: PermissionHost = { on: register };
+  // The real host holds an unpersisted entry in memory and writes no file. A
+  // test reads the record, so the fake drops the entry instead.
+  const entries: AppendedEntry[] = [];
+  const pi: PermissionHost = {
+    on: register,
+    appendEntry: (customType, data) => {
+      if (options.persisted ?? true) entries.push({ customType, data });
+    },
+  };
   start(pi);
 
   return {
@@ -123,6 +145,7 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     cwd,
     confirms,
     notifications,
+    entries,
     call: async (toolName, input) => {
       if (toolCall === undefined) throw new Error("the extension registered no tool_call handler");
       const event: ToolCallEvent = { type: "tool_call", toolCallId: "call-1", toolName, input };

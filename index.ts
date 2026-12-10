@@ -15,6 +15,7 @@ import {
   mergeSettings,
   normalizePatterns,
   type PathPatterns,
+  type Rule,
   SETTINGS_FILE_NAME,
   type Settings,
   SettingsError,
@@ -48,6 +49,50 @@ export type SessionStartHandler = (
 export interface PermissionHost {
   on(event: "tool_call", handler: PermissionHandler): void;
   on(event: "session_start", handler: SessionStartHandler): void;
+  /** Append one session entry. The host supplies the id and the timestamp. */
+  appendEntry(customType: string, data: RecordEntry): void;
+}
+
+/** The two entry types this extension writes into the session record. */
+const DECISION_ENTRY = "pi-permissions:decision";
+const ERROR_ENTRY = "pi-permissions:error";
+
+/**
+ * The record of one decision. It holds the system-only facts, and the entry
+ * base already carries the id, the parent id, and the timestamp.
+ */
+export interface DecisionEntry {
+  toolCallId: string;
+  /** The resolved verdict, which is allow or deny. An ask is already answered. */
+  decision: "allow" | "deny";
+  decidedBy: "rule" | "user" | "default" | "ask-no-ui";
+  /** The file the rule came from, absent on a default decision. */
+  ruleSource?: "user" | "project";
+  /** The matched rule entry verbatim, so a reader sees every key written. */
+  rule?: Rule;
+  /** The snippet of a command, or the normalized value of a path. */
+  matchedOn?: string;
+}
+
+/** The record of one permission error. Both failures block a call. */
+export interface ErrorEntry {
+  message: string;
+  /** The settings file that holds the fault. A thrown handler names no file. */
+  file?: string;
+}
+
+/** The payload of either entry type, which is what the record holds. */
+export type RecordEntry = DecisionEntry | ErrorEntry;
+
+/**
+ * Who answered the call. An ask rule answered by the human reads `user`, and
+ * the same rule with no dialog reads `ask-no-ui`. A default decision and a
+ * built-in deny carry no rule, so both read `default`.
+ */
+function decidedBy(verdict: Verdict, hasUI: boolean): DecisionEntry["decidedBy"] {
+  if (verdict.rule === undefined) return "default";
+  if (verdict.decision !== "ask") return "rule";
+  return hasUI ? "user" : "ask-no-ui";
 }
 
 /**
@@ -87,6 +132,7 @@ interface Loaded {
   settings: Settings;
   pathPatterns: PathPatterns;
   toolCollisions: string[];
+  projectRules: ReadonlySet<Rule>;
 }
 
 /**
@@ -98,8 +144,13 @@ function loadBoth(ctx: PermissionContext): Loaded {
   const project = ctx.isProjectTrusted()
     ? loadProjectSettings(join(ctx.cwd, CONFIG_DIR_NAME, SETTINGS_FILE_NAME))
     : {};
-  const { settings, toolCollisions } = mergeSettings(user, project);
-  return { settings, pathPatterns: normalizePatterns(settings, ctx.cwd), toolCollisions };
+  const { settings, toolCollisions, projectRules } = mergeSettings(user, project);
+  return {
+    settings,
+    pathPatterns: normalizePatterns(settings, ctx.cwd),
+    toolCollisions,
+    projectRules,
+  };
 }
 
 export default function (pi: PermissionHost) {
@@ -111,6 +162,13 @@ export default function (pi: PermissionHost) {
   /** The settings, read once per session and held for every later call. */
   function load(ctx: PermissionContext): Loaded {
     return (loaded ??= loadBoth(ctx));
+  }
+
+  /** Record one error, so a blocked call states its cause in the record too. */
+  function recordError(message: string, file: string | undefined): void {
+    const entry: ErrorEntry = { message };
+    if (file !== undefined) entry.file = file;
+    pi.appendEntry(ERROR_ENTRY, entry);
   }
 
   // A rule that names no tool in scope decides nothing, so the human hears
@@ -145,6 +203,7 @@ export default function (pi: PermissionHost) {
       }
     } catch (error) {
       const cause = error instanceof Error ? error.message : String(error);
+      recordError(cause, error instanceof SettingsError ? error.file : undefined);
       ctx.ui.notify(`pi-permissions failed: ${cause}`, "warning");
     }
   });
@@ -174,6 +233,21 @@ export default function (pi: PermissionHost) {
           ? await resolveAsk(ctx, event.toolName, verdict, loaded.settings)
           : verdict.decision;
 
+      // Every decision lands in the record, an allow included, because a
+      // too-wide allow is the case the record exists for.
+      const entry: DecisionEntry = {
+        toolCallId: event.toolCallId,
+        decision: decision === "allow" ? "allow" : "deny",
+        decidedBy: decidedBy(verdict, ctx.hasUI),
+      };
+      if (verdict.rule !== undefined) {
+        // Two files may hold one rule, so the source rides beside it.
+        entry.ruleSource = loaded.projectRules.has(verdict.rule) ? "project" : "user";
+        entry.rule = verdict.rule;
+      }
+      if (verdict.matchedOn !== undefined) entry.matchedOn = verdict.matchedOn;
+      pi.appendEntry(DECISION_ENTRY, entry);
+
       if (decision === "allow") return;
       return {
         block: true,
@@ -186,6 +260,7 @@ export default function (pi: PermissionHost) {
       };
     } catch (error) {
       const cause = error instanceof Error ? error.message : String(error);
+      recordError(cause, error instanceof SettingsError ? error.file : undefined);
       // The wording states that the block is an error, so the human and the
       // model never read a crash as a refusal of the call.
       const reason = `pi-permissions error, not a refusal: ${cause}`;
