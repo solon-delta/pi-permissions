@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startExtension } from "./harness.ts";
+import { ofType, startExtension } from "./harness.ts";
 
 const TWO_TOOLS = JSON.stringify({
   tools: {
@@ -39,16 +39,15 @@ test("a call in scope with no declared argument warns once per tool per session"
   await host.call("peek", { other: "/a" });
   await host.call("peek", { other: "/b" });
 
-  assert.equal(host.notifications.length, 1);
-  assert.match(host.notifications[0] ?? "", /^warning: /);
-  assert.match(host.notifications[0] ?? "", /peek/);
-  assert.match(host.notifications[0] ?? "", /path/);
+  assert.equal(ofType(host.notifications, "warning").length, 1);
+  assert.match(ofType(host.notifications, "warning")[0] ?? "", /peek/);
+  assert.match(ofType(host.notifications, "warning")[0] ?? "", /path/);
 
   // The count is per tool, so a second tool states its own missing argument.
   await host.call("scan", { other: "/c" });
 
-  assert.equal(host.notifications.length, 2);
-  assert.match(host.notifications[1] ?? "", /scan/);
+  assert.equal(ofType(host.notifications, "warning").length, 2);
+  assert.match(ofType(host.notifications, "warning")[1] ?? "", /scan/);
 });
 
 test("a call that carries its declared argument warns not", async () => {
@@ -57,7 +56,7 @@ test("a call that carries its declared argument warns not", async () => {
   await host.call("peek", { path: "/a" });
   await host.call("unregistered", { other: "/a" });
 
-  assert.deepEqual(host.notifications, []);
+  assert.deepEqual(ofType(host.notifications, "warning"), []);
 });
 
 test("a rule tool regex that matches no tool in scope warns at session start", async () => {

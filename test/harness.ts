@@ -51,6 +51,17 @@ export interface FakeHost {
 }
 
 /**
+ * Every recorded notification of one kind. A test that counts one kind reads
+ * this, because an ask notifies on every ask.
+ */
+export function ofType(
+  notifications: readonly string[],
+  type: "info" | "warning" | "error",
+): string[] {
+  return notifications.filter((line) => line.startsWith(`${type}: `));
+}
+
+/**
  * Start the extension against a fake host. The settings files are real files
  * in a temporary directory, so no filesystem call is faked.
  */
