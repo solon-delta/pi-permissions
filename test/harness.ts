@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
   CustomToolCallEvent,
+  SessionStartEvent,
   ToolCallEvent,
   ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
@@ -10,6 +11,7 @@ import start, {
   type PermissionContext,
   type PermissionHandler,
   type PermissionHost,
+  type SessionStartHandler,
 } from "../index.ts";
 
 const ENV_AGENT_DIR = "PI_CODING_AGENT_DIR";
@@ -41,6 +43,8 @@ export interface FakeHost {
   /** One entry per notification the extension sent, as `type: message`. */
   notifications: string[];
   call(toolName: string, input: CustomToolCallEvent["input"]): Promise<ToolCallEventResult | void>;
+  /** Fire the session start event, which the host sends once per session. */
+  sessionStart(reason?: SessionStartEvent["reason"]): Promise<void>;
 }
 
 /**
@@ -72,12 +76,25 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     },
   };
 
-  let handler: PermissionHandler | undefined;
-  const pi: PermissionHost = {
-    on: (_event, registered) => {
-      handler = registered;
-    },
-  };
+  let toolCall: PermissionHandler | undefined;
+  let sessionStart: SessionStartHandler | undefined;
+
+  // The host declares one `on` overload per event, so a single fake
+  // implementation sees the union of both handler types.
+  function register(
+    event: "tool_call" | "session_start",
+    handler: PermissionHandler | SessionStartHandler,
+  ): void {
+    if (event === "tool_call") {
+      // SAFETY: the tool_call overload of `on` takes this handler type only.
+      toolCall = handler as PermissionHandler;
+    } else {
+      // SAFETY: the session_start overload of `on` takes this handler type only.
+      sessionStart = handler as SessionStartHandler;
+    }
+  }
+
+  const pi: PermissionHost = { on: register };
   start(pi);
 
   return {
@@ -86,10 +103,17 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     confirms,
     notifications,
     call: async (toolName, input) => {
-      if (handler === undefined) throw new Error("the extension registered no tool_call handler");
+      if (toolCall === undefined) throw new Error("the extension registered no tool_call handler");
       const event: ToolCallEvent = { type: "tool_call", toolCallId: "call-1", toolName, input };
       process.env[ENV_AGENT_DIR] = agentDir;
-      return handler(event, ctx);
+      return toolCall(event, ctx);
+    },
+    sessionStart: async (reason) => {
+      if (sessionStart === undefined) {
+        throw new Error("the extension registered no session_start handler");
+      }
+      process.env[ENV_AGENT_DIR] = agentDir;
+      await sessionStart({ type: "session_start", reason: reason ?? "startup" }, ctx);
     },
   };
 }
