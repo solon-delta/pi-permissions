@@ -1,7 +1,7 @@
-import type { Verdict } from "./decide.ts";
+import type { DecisionWalk } from "./decide.ts";
 import { type Rule, SettingsError } from "./settings.ts";
 
-/** The two entry types this extension writes into the session record. */
+/** The two entry types the permission system writes into the session record. */
 export const DECISION_ENTRY = "pi-permissions:decision";
 export const ERROR_ENTRY = "pi-permissions:error";
 
@@ -14,7 +14,7 @@ export interface DecisionEntry {
   /** The tool the call named. The rule's own `tool` key holds a regex instead. */
   toolName: string;
   /** The resolved verdict, which is allow or deny. An ask is already answered. */
-  decision: "allow" | "deny";
+  verdict: "allow" | "deny";
   decidedBy: "rule" | "user" | "default" | "ask-no-ui";
   /** The file the rule came from, absent on a default decision. */
   ruleSource?: "user" | "project";
@@ -41,8 +41,8 @@ export type Appender = (customType: string, data: RecordEntry) => void;
 export interface Decided {
   toolCallId: string;
   toolName: string;
-  decision: DecisionEntry["decision"];
-  verdict: Verdict;
+  verdict: DecisionEntry["verdict"];
+  walk: DecisionWalk;
   hasUI: boolean;
   /** Every rule the project file held, because two files may hold one rule. */
   projectRules: ReadonlySet<Rule>;
@@ -55,12 +55,12 @@ export interface Decided {
  * dialog reads `ask-no-ui`. A decision with no dialog and no rule reads
  * `default`, which covers the default decision and a built-in deny.
  */
-function decidedBy(verdict: Verdict, hasUI: boolean): DecisionEntry["decidedBy"] {
-  if (verdict.decision === "ask") {
+function decidedBy(walk: DecisionWalk, hasUI: boolean): DecisionEntry["decidedBy"] {
+  if (walk.decision === "ask") {
     if (hasUI) return "user";
-    return verdict.rule === undefined ? "default" : "ask-no-ui";
+    return walk.rule === undefined ? "default" : "ask-no-ui";
   }
-  return verdict.rule === undefined ? "default" : "rule";
+  return walk.rule === undefined ? "default" : "rule";
 }
 
 /**
@@ -71,10 +71,10 @@ export function recordDecision(append: Appender, call: Decided): void {
   const entry: DecisionEntry = {
     toolCallId: call.toolCallId,
     toolName: call.toolName,
-    decision: call.decision,
-    decidedBy: decidedBy(call.verdict, call.hasUI),
+    verdict: call.verdict,
+    decidedBy: decidedBy(call.walk, call.hasUI),
   };
-  const { rule, matchedOn } = call.verdict;
+  const { rule, matchedOn } = call.walk;
   if (rule !== undefined) {
     // Two files may hold one rule, so the source rides beside it.
     entry.ruleSource = call.projectRules.has(rule) ? "project" : "user";

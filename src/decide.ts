@@ -19,7 +19,8 @@ import { BUILTIN_TOOLS } from "./tools.ts";
 
 const CallInput = Type.Record(Type.String(), Type.Unknown());
 
-export interface Verdict {
+/** What the walk over the three decision groups found for one tool call. */
+export interface DecisionWalk {
   decision: Decision;
   /** The declared argument the call named nowhere, if any. */
   missingArgument?: string;
@@ -96,8 +97,8 @@ interface CompiledRule {
   matches: (value: string) => boolean;
 }
 
-/** The match this group reached. Both fields ride into the verdict. */
-type GroupMatch = Pick<Verdict, "rule" | "matchedOn">;
+/** The match this group reached. Both fields ride into the decision walk. */
+type GroupMatch = Pick<DecisionWalk, "rule" | "matchedOn">;
 
 function compile(
   pattern: string,
@@ -177,9 +178,9 @@ export async function decide(
   policy: Policy,
   toolName: string,
   input: ToolCallEvent["input"],
-): Promise<Verdict> {
+): Promise<DecisionWalk> {
   const { settings } = policy;
-  const fallback: Verdict = { decision: defaultDecisionOf(settings) };
+  const fallback: DecisionWalk = { decision: defaultDecisionOf(settings) };
 
   // A built-in entry wins over a file entry, so a file can neither remove a
   // built-in tool from scope nor soften the operator that checks it.
@@ -188,10 +189,10 @@ export async function decide(
 
   // A call in scope that supplies no string there yields no value, so every
   // pattern rule misses it. A call that names the argument nowhere points at a
-  // wrong tool entry, which only the human can correct, so the verdict carries
-  // the name onward.
+  // wrong tool entry, which only the human can correct, so the decision walk
+  // carries the name onward.
   const argument = stringArgument(input, entry.arg);
-  const missing: Pick<Verdict, "missingArgument"> = {};
+  const missing: Pick<DecisionWalk, "missingArgument"> = {};
   if (argument.missing) missing.missingArgument = entry.arg;
 
   let values: string[];

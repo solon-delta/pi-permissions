@@ -7,7 +7,7 @@ import { type FakeHost, startExtension } from "./harness.ts";
 
 const SETTINGS_FILE_NAME = "pi-permissions.json";
 
-/** The file the extension wrote, as text. */
+/** The file the permission system wrote, as text. */
 function written(host: FakeHost): string {
   return readFileSync(join(host.agentDir, SETTINGS_FILE_NAME), "utf8");
 }

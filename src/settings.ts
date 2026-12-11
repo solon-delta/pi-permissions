@@ -79,7 +79,7 @@ export interface Policy {
   projectRules: ReadonlySet<Rule>;
 }
 
-/** A fault in what the human wrote, as opposed to a fault in this extension. */
+/** A fault in what the human wrote, as opposed to a fault in the permission system. */
 export class SettingsError extends Error {
   /** The file that holds the fault. A fault in a rule names no file. */
   readonly file: string | undefined;
@@ -177,7 +177,7 @@ const GIT_READS =
 
 /**
  * The policy a fresh install starts from. It allows the four read-only tools
- * and read-only git, and it denies the two cases this extension exists for,
+ * and read-only git, and it denies the two cases the permission system exists for,
  * which are a credential path and privilege escalation.
  *
  * No allow rule names an interpreter, and none names `git grep`. An allowed

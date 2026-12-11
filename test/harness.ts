@@ -49,7 +49,7 @@ export interface FakeHostOptions {
   storedEntries?: readonly AppendedEntry[];
 }
 
-/** One entry the extension appended to the session record. */
+/** One entry the permission system appended to the session record. */
 export interface AppendedEntry {
   customType: string;
   data: RecordEntry;
@@ -63,11 +63,11 @@ interface FakeContext extends PermissionContext {
 export interface FakeHost {
   agentDir: string;
   cwd: string;
-  /** One entry per confirm dialog the extension opened. */
+  /** One entry per confirm dialog the permission system opened. */
   confirms: string[];
-  /** One entry per notification the extension sent, as `type: message`. */
+  /** One entry per notification the permission system sent, as `type: message`. */
   notifications: string[];
-  /** The session record, which holds one entry per append the extension made. */
+  /** The session record, which holds one entry per append the permission system made. */
   entries: AppendedEntry[];
   /**
    * The transcript, which is one trimmed line per entry the renderer printed.
@@ -98,7 +98,7 @@ export function notificationsOfType(
 }
 
 /**
- * Start the extension against a fake host. The settings files are real files
+ * Start the permission system against a fake host. The settings files are real files
  * in a temporary directory, so no filesystem call is faked.
  */
 export function startExtension(options: FakeHostOptions): FakeHost {
@@ -163,7 +163,7 @@ export function startExtension(options: FakeHostOptions): FakeHost {
   function render({ customType, data }: AppendedEntry, expanded: boolean): string[] {
     const renderer = renderers.get(customType);
     if (renderer === undefined) {
-      throw new Error(`the extension registered no renderer for ${customType}`);
+      throw new Error(`the permission system registered no renderer for ${customType}`);
     }
     const component = renderer({ customType, data }, { expanded }, theme);
     // The width is wide enough that no line wraps, and the component pads
@@ -197,20 +197,21 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     screen,
     transcript: (expanded = false) => entries.flatMap((entry) => render(entry, expanded)),
     call: async (toolName, input) => {
-      if (toolCall === undefined) throw new Error("the extension registered no tool_call handler");
+      if (toolCall === undefined)
+        throw new Error("the permission system registered no tool_call handler");
       const event: ToolCallEvent = { type: "tool_call", toolCallId: "call-1", toolName, input };
       process.env[ENV_AGENT_DIR] = agentDir;
       return toolCall(event, ctx);
     },
     sessionStart: async (reason) => {
       if (sessionStart === undefined) {
-        throw new Error("the extension registered no session_start handler");
+        throw new Error("the permission system registered no session_start handler");
       }
       process.env[ENV_AGENT_DIR] = agentDir;
       await sessionStart({ type: "session_start", reason: reason ?? "startup" }, ctx);
     },
     command: async (args) => {
-      if (command === undefined) throw new Error("the extension registered no command");
+      if (command === undefined) throw new Error("the permission system registered no command");
       process.env[ENV_AGENT_DIR] = agentDir;
       await command(args, ctx);
     },

@@ -16,7 +16,7 @@ const DENY_THE_DOTFILE = `{
 /** The decision entries of a record, which is what most tests here read. */
 function decisions(entries: readonly AppendedEntry[]): DecisionEntry[] {
   return entries.flatMap((entry) =>
-    entry.customType === "pi-permissions:decision" && "decision" in entry.data ? [entry.data] : [],
+    entry.customType === "pi-permissions:decision" && "verdict" in entry.data ? [entry.data] : [],
   );
 }
 
@@ -36,7 +36,7 @@ test("a matched deny rule writes a decision entry with the rule verbatim", async
     {
       toolCallId: "call-1",
       toolName: "peek",
-      decision: "deny",
+      verdict: "deny",
       decidedBy: "rule",
       ruleSource: "user",
       rule: { tool: "peek", pattern: "**/.env", message: "no keys" },
@@ -56,7 +56,7 @@ test("a matched allow rule writes a decision entry with the matched snippet", as
     {
       toolCallId: "call-1",
       toolName: "bash",
-      decision: "allow",
+      verdict: "allow",
       decidedBy: "rule",
       ruleSource: "user",
       rule: { tool: "bash", pattern: "ls *" },
@@ -77,7 +77,7 @@ test("a path rule records the normalized value", async () => {
     {
       toolCallId: "call-1",
       toolName: "read",
-      decision: "deny",
+      verdict: "deny",
       decidedBy: "rule",
       ruleSource: "user",
       rule: { tool: "read", pattern: "**/.env" },
@@ -102,7 +102,7 @@ test("a human answer records decidedBy user", async () => {
     {
       toolCallId: "call-1",
       toolName: "peek",
-      decision: "allow",
+      verdict: "allow",
       decidedBy: "user",
       ruleSource: "user",
       rule: { tool: "peek", pattern: "**" },
@@ -123,7 +123,7 @@ test("a human answer to an ask default records decidedBy user", async () => {
   // The ask default opened the dialog, and a person still answered it. Only
   // `user` states that, so the record holds the human answer.
   assert.deepEqual(decisions(host.entries), [
-    { toolCallId: "call-1", toolName: "peek", decision: "allow", decidedBy: "user" },
+    { toolCallId: "call-1", toolName: "peek", verdict: "allow", decidedBy: "user" },
   ]);
 });
 
@@ -143,7 +143,7 @@ test("a matched ask rule with no dialog records decidedBy ask-no-ui", async () =
     {
       toolCallId: "call-1",
       toolName: "peek",
-      decision: "deny",
+      verdict: "deny",
       decidedBy: "ask-no-ui",
       ruleSource: "user",
       rule: { tool: "peek", pattern: "**" },
@@ -164,7 +164,7 @@ test("a default decision records decidedBy default and no rule source", async ()
 
   // No rule decided the call, so the entry names neither a rule nor a file.
   assert.deepEqual(decisions(host.entries), [
-    { toolCallId: "call-1", toolName: "peek", decision: "deny", decidedBy: "default" },
+    { toolCallId: "call-1", toolName: "peek", verdict: "deny", decidedBy: "default" },
   ]);
 });
 
@@ -181,7 +181,7 @@ test("a project rule records the project file as its source", async () => {
     {
       toolCallId: "call-1",
       toolName: "peek",
-      decision: "allow",
+      verdict: "allow",
       decidedBy: "rule",
       ruleSource: "project",
       rule: { tool: "peek", pattern: "**" },
