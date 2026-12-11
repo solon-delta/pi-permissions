@@ -6,7 +6,7 @@ import {
   type ToolCallEvent,
   type ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { decide, unmatchedToolRegexes, type Verdict } from "./src/decide.ts";
+import { decide, unmatchedToolRegexes, type DecisionWalk } from "./src/decide.ts";
 import {
   type Appender,
   causeOf,
@@ -41,7 +41,7 @@ import {
 } from "./src/transcript.ts";
 
 // The record payload and the transcript line are what the host stores and
-// prints, so a test of this extension reads both through this one module.
+// prints, so a test of the permission system reads both through this one module.
 export type {
   DecisionEntry,
   ErrorEntry,
@@ -51,7 +51,7 @@ export type {
   RecordEntry,
 };
 
-/** The part of the host context this extension reads. */
+/** The part of the host context the permission system reads. */
 export interface PermissionContext {
   hasUI: boolean;
   /** The working directory, which a relative path pattern is relative to. */
@@ -80,7 +80,7 @@ export type SessionStartHandler = (
  */
 export type CommandHandler = (args: string, ctx: PermissionContext) => Promise<void>;
 
-/** The part of the host extension API this extension uses. */
+/** The part of the host extension API the permission system uses. */
 export interface PermissionHost {
   on(event: "tool_call", handler: PermissionHandler): void;
   on(event: "session_start", handler: SessionStartHandler): void;
@@ -100,15 +100,15 @@ export interface PermissionHost {
 async function resolveAsk(
   ctx: PermissionContext,
   toolName: string,
-  verdict: Verdict,
+  walk: DecisionWalk,
   settings: Settings,
 ): Promise<"allow" | "deny"> {
   // An ask is the one decision that waits on a person, so the human hears of
   // it. An allow and a deny need no word.
   const call =
-    verdict.matchedOn === undefined
+    walk.matchedOn === undefined
       ? `the ${toolName} call`
-      : `the ${toolName} call on ${verdict.matchedOn}`;
+      : `the ${toolName} call on ${walk.matchedOn}`;
   if (ctx.hasUI) {
     ctx.ui.notify(`pi-permissions asks about ${call}`, "info");
     const allowed = await ctx.ui.confirm("Permission", `Allow ${call}?`);
@@ -120,7 +120,7 @@ async function resolveAsk(
   // the default decision answers for the absent human. An ask default has no
   // answer of its own, so it resolves to deny.
   ctx.ui.notify(`pi-permissions has no dialog, so ${call} takes the default decision`, "warning");
-  const fallback = verdict.rule === undefined ? "ask" : defaultDecisionOf(settings);
+  const fallback = walk.rule === undefined ? "ask" : defaultDecisionOf(settings);
   return fallback === "allow" ? "allow" : "deny";
 }
 
@@ -226,37 +226,37 @@ export default function (pi: PermissionHost) {
   pi.on("tool_call", async (event, ctx) => {
     try {
       const policy = load(ctx);
-      const verdict = await decide(policy, event.toolName, event.input);
+      const walk = await decide(policy, event.toolName, event.input);
 
-      if (verdict.missingArgument !== undefined && !warnedTools.has(event.toolName)) {
+      if (walk.missingArgument !== undefined && !warnedTools.has(event.toolName)) {
         warnedTools.add(event.toolName);
         ctx.ui.notify(
-          `pi-permissions: the ${event.toolName} call carries no "${verdict.missingArgument}" key, so no rule tests it`,
+          `pi-permissions: the ${event.toolName} call carries no "${walk.missingArgument}" key, so no rule tests it`,
           "warning",
         );
       }
-      const decision =
-        verdict.decision === "ask"
-          ? await resolveAsk(ctx, event.toolName, verdict, policy.settings)
-          : verdict.decision;
+      const verdict =
+        walk.decision === "ask"
+          ? await resolveAsk(ctx, event.toolName, walk, policy.settings)
+          : walk.decision;
 
       recordDecision(append, {
         toolCallId: event.toolCallId,
         toolName: event.toolName,
-        decision,
         verdict,
+        walk,
         hasUI: ctx.hasUI,
         projectRules: policy.projectRules,
       });
 
-      if (decision === "allow") return;
+      if (verdict === "allow") return;
       return {
         block: true,
         reason:
-          verdict.rule?.message ??
-          verdict.message ??
+          walk.rule?.message ??
+          walk.message ??
           `pi-permissions denied ${event.toolName} by the ${
-            verdict.rule === undefined ? "default decision" : "matched rule"
+            walk.rule === undefined ? "default decision" : "matched rule"
           }`,
       };
     } catch (error) {
@@ -268,7 +268,7 @@ export default function (pi: PermissionHost) {
       ctx.ui.notify(reason, "error");
       // A fault in the settings file blocks the call and leaves the loop
       // running, so the human can fix the file. Any other error is a fault in
-      // this extension, and it ends the loop.
+      // the permission system, and it ends the loop.
       return { block: true, reason, terminate: !(error instanceof SettingsError) };
     }
   });

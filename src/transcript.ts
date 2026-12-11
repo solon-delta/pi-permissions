@@ -39,7 +39,7 @@ export function isVerbosity(word: string): word is Verbosity {
  * the default decision gave with no dialog.
  */
 function lowestLevel(entry: DecisionEntry): Verbosity {
-  if (entry.decision === "deny") return "quiet";
+  if (entry.verdict === "deny") return "quiet";
   return entry.decidedBy === "rule" || entry.decidedBy === "default" ? "verbose" : "normal";
 }
 
@@ -48,7 +48,7 @@ function lowestLevel(entry: DecisionEntry): Verbosity {
  * transcript already shows above it, so the matched value stays in the record.
  */
 function decisionText(entry: DecisionEntry, expanded: boolean, theme: PermissionTheme): string {
-  const word = theme.fg(entry.decision === "deny" ? "error" : "success", entry.decision);
+  const word = theme.fg(entry.verdict === "deny" ? "error" : "success", entry.verdict);
   let line = `pi-permissions ${word} ${entry.toolName}`;
   if (entry.rule?.message !== undefined) line += `: ${entry.rule.message}`;
   if (!expanded) return line;
@@ -67,7 +67,7 @@ interface Line {
 function lineOf(data: RecordEntry, expanded: boolean, theme: PermissionTheme): Line {
   // An error prints at every level, because a hidden error hides a blocked
   // call.
-  if (!("decision" in data)) {
+  if (!("verdict" in data)) {
     const word = theme.fg("error", "error");
     return { level: "quiet", text: `pi-permissions ${word}: ${data.message}` };
   }

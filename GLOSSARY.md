@@ -39,6 +39,11 @@ One of the three words allow, ask, and deny.
 A decision group carries one, and the human sets the default decision for a call that no rule matched.
 _Avoid_: verdict, outcome, result, action
 
+**Decision walk**:
+The pass over the three **decision groups** for one tool call, together with what that pass found.
+It carries a **decision**, the **rule** that supplied it, and the value that **rule** matched.
+_Avoid_: verdict, outcome, result, decision match, resolution
+
 **Verdict**:
 The resolved outcome for one tool call, which is allow or deny.
 An ask becomes a verdict only after the human answers the dialog.

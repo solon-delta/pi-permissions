@@ -12,7 +12,7 @@ function settingsWith(rules: string): string {
   return `{ "tools": { "peek": { "arg": "path", "operator": "glob" } }, "rules": ${rules} }`;
 }
 
-test("the real host api satisfies the extension seam", () => {
+test("the real host api satisfies the permission system seam", () => {
   const narrow = (api: ExtensionAPI): PermissionHost => api;
   assert.ok(narrow);
 });

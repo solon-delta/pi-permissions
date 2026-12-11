@@ -40,7 +40,8 @@ Its `defaultDecision` is `ask`, and its `verbosity` is `normal`.
 
 ## The file format
 
-The format is strict JSON. The standard JSON parser reads the file, so the file holds no comment and no trailing comma.
+The format is strict JSON.
+The standard JSON parser reads the file, so the file holds no comment and no trailing comma.
 A file that does not parse blocks every call.
 
 A file carries four optional top-level keys.
@@ -258,7 +259,7 @@ No second log file lands on your disk.
 A decision entry holds the tool call id, the tool name, the verdict, who decided, the source file of the rule, the matched rule verbatim, and the matched value.
 The matched value is recorded for an allow too, because a too-wide allow is the case this record exists for.
 
-The collapsed line holds the decision word, the tool name, and the `message` of the rule.
+The collapsed line holds the verdict word, the tool name, and the `message` of the rule.
 The expanded line adds the `tool` regex and the `pattern`, so you find the rule in your file.
 A line never repeats the tool call above it.
 
