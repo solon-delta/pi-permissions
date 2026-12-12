@@ -6,7 +6,7 @@ import {
   type ToolCallEvent,
   type ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { decide, unmatchedToolRegexes, type DecisionWalk } from "./src/decide.ts";
+import { decide, type DecisionWalk } from "./src/decide.ts";
 import {
   type Appender,
   causeOf,
@@ -18,18 +18,14 @@ import {
   recordError,
   type RecordEntry,
 } from "./src/record.ts";
+import { type Policy, policyOf } from "./src/policy.ts";
 import {
-  defaultDecisionOf,
+  type Decision,
   loadProjectSettings,
   loadSettings,
-  mergeSettings,
-  normalizePatterns,
-  type Policy,
   SETTINGS_FILE_NAME,
-  type Settings,
   SettingsError,
   type Verbosity,
-  verbosityOf,
   writeShippedSettings,
 } from "./src/settings.ts";
 import {
@@ -101,7 +97,7 @@ async function resolveAsk(
   ctx: PermissionContext,
   toolName: string,
   walk: DecisionWalk,
-  settings: Settings,
+  defaultDecision: Decision,
 ): Promise<"allow" | "deny"> {
   // An ask is the one decision that waits on a person, so the human hears of
   // it. An allow and a deny need no word.
@@ -120,7 +116,7 @@ async function resolveAsk(
   // the default decision answers for the absent human. An ask default has no
   // answer of its own, so it resolves to deny.
   ctx.ui.notify(`pi-permissions has no dialog, so ${call} takes the default decision`, "warning");
-  const fallback = walk.rule === undefined ? "ask" : defaultDecisionOf(settings);
+  const fallback = walk.rule === undefined ? "ask" : defaultDecision;
   return fallback === "allow" ? "allow" : "deny";
 }
 
@@ -133,14 +129,7 @@ function loadPolicy(ctx: PermissionContext): Policy {
   const project = ctx.isProjectTrusted()
     ? loadProjectSettings(join(ctx.cwd, CONFIG_DIR_NAME, SETTINGS_FILE_NAME))
     : {};
-  const { settings, toolCollisions, projectRules } = mergeSettings(user, project);
-  return {
-    settings,
-    pathPatterns: normalizePatterns(settings, ctx.cwd),
-    cwd: ctx.cwd,
-    toolCollisions,
-    projectRules,
-  };
+  return policyOf(user, project, ctx.cwd);
 }
 
 export default function (pi: PermissionHost) {
@@ -153,11 +142,11 @@ export default function (pi: PermissionHost) {
   const warnedTools = new Set<string>();
   const append: Appender = (customType, data) => pi.appendEntry(customType, data);
 
-  /** The settings, read once per session and held for every later call. */
+  /** The policy, compiled once per session and held for every later call. */
   function load(ctx: PermissionContext): Policy {
     if (loaded === undefined) {
       loaded = loadPolicy(ctx);
-      verbosity = verbosityOf(loaded.settings);
+      verbosity = loaded.verbosity;
     }
     return loaded;
   }
@@ -201,8 +190,8 @@ export default function (pi: PermissionHost) {
     }
 
     try {
-      const { settings, toolCollisions } = load(ctx);
-      for (const tool of unmatchedToolRegexes(settings)) {
+      const { unmatchedToolRegexes, toolCollisions } = load(ctx);
+      for (const tool of unmatchedToolRegexes) {
         ctx.ui.notify(
           `pi-permissions: the rule tool "${tool}" matches no tool in scope`,
           "warning",
@@ -237,7 +226,7 @@ export default function (pi: PermissionHost) {
       }
       const verdict =
         walk.decision === "ask"
-          ? await resolveAsk(ctx, event.toolName, walk, policy.settings)
+          ? await resolveAsk(ctx, event.toolName, walk, policy.defaultDecision)
           : walk.decision;
 
       recordDecision(append, {
@@ -246,7 +235,6 @@ export default function (pi: PermissionHost) {
         verdict,
         walk,
         hasUI: ctx.hasUI,
-        projectRules: policy.projectRules,
       });
 
       if (verdict === "allow") return;

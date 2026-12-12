@@ -9,6 +9,11 @@ A human owns the policy, and the permission system applies it before the call ru
 The part that reads the policy and reaches a verdict for one tool call.
 _Avoid_: gate, guard, checker, the extension
 
+**Policy**:
+Every rule of one session, together with the default decision the human set.
+The human owns it, and the permission system reads it once per session and decides every call against it.
+_Avoid_: settings, config, ruleset, the file
+
 **Rule**:
 One entry in a decision group.
 A rule names the tools it covers, and it names the pattern a value must match.
