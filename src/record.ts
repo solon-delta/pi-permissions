@@ -44,8 +44,6 @@ export interface Decided {
   verdict: DecisionEntry["verdict"];
   walk: DecisionWalk;
   hasUI: boolean;
-  /** Every rule the project file held, because two files may hold one rule. */
-  projectRules: ReadonlySet<Rule>;
 }
 
 /**
@@ -74,10 +72,10 @@ export function recordDecision(append: Appender, call: Decided): void {
     verdict: call.verdict,
     decidedBy: decidedBy(call.walk, call.hasUI),
   };
-  const { rule, matchedOn } = call.walk;
+  const { rule, ruleSource, matchedOn } = call.walk;
   if (rule !== undefined) {
-    // Two files may hold one rule, so the source rides beside it.
-    entry.ruleSource = call.projectRules.has(rule) ? "project" : "user";
+    // Two files may hold one rule, so the walk carries the source beside it.
+    if (ruleSource !== undefined) entry.ruleSource = ruleSource;
     entry.rule = rule;
   }
   if (matchedOn !== undefined) entry.matchedOn = matchedOn;

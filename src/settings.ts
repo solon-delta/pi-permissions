@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type Static, Type } from "typebox";
 import { Check, Errors } from "typebox/value";
-import { normalizePath } from "./paths.ts";
 import { BUILTIN_TOOLS } from "./tools.ts";
 
 export const SETTINGS_FILE_NAME = "pi-permissions.json";
@@ -60,25 +59,6 @@ export type ToolEntry = Static<typeof ToolEntry>;
 export type Rule = Static<typeof RuleEntry>;
 export type Settings = Static<typeof SettingsFile>;
 
-/** The normalized form of each rule pattern, keyed by the pattern itself. */
-export type PathPatterns = ReadonlyMap<string, string>;
-
-/**
- * The loaded policy of one session. One tool call decides against this whole
- * object, so the load happens once and no call reads a file.
- */
-export interface Policy {
-  /** The merged rules of the user file and the project file. */
-  settings: Settings;
-  pathPatterns: PathPatterns;
-  /** The working directory, which a relative path pattern is relative to. */
-  cwd: string;
-  /** The name of every tool entry that both files declared. */
-  toolCollisions: string[];
-  /** Every rule the project file held, for the record of a decision. */
-  projectRules: ReadonlySet<Rule>;
-}
-
 /** A fault in what the human wrote, as opposed to a fault in the permission system. */
 export class SettingsError extends Error {
   /** The file that holds the fault. A fault in a rule names no file. */
@@ -91,27 +71,13 @@ export class SettingsError extends Error {
 }
 
 /** The decision for a call that no rule matched. The shipped word is ask. */
-export function defaultDecisionOf(settings: Settings): Decision {
+function defaultDecisionOf(settings: Settings): Decision {
   return settings.defaultDecision ?? "ask";
 }
 
 /** The level that says which decisions print. The shipped level is normal. */
-export function verbosityOf(settings: Settings): Verbosity {
+function verbosityOf(settings: Settings): Verbosity {
   return settings.verbosity ?? "normal";
-}
-
-/**
- * Normalize every rule pattern once, right after the load. So no tool call
- * normalizes a pattern, and a relative pattern means "inside the project".
- */
-export function normalizePatterns(settings: Settings, cwd: string): PathPatterns {
-  const patterns = new Map<string, string>();
-  for (const group of DECISION_GROUPS) {
-    for (const rule of settings.rules?.[group] ?? []) {
-      if (rule.pattern !== undefined) patterns.set(rule.pattern, normalizePath(rule.pattern, cwd));
-    }
-  }
-  return patterns;
 }
 
 /**
@@ -263,15 +229,27 @@ export function loadProjectSettings(path: string): Settings {
   return settings;
 }
 
-/** The merged policy, with the name of every tool entry both files declare. */
+/**
+ * One rule, with the file it came from. The session record names that file,
+ * and the merge is the step that still knows it, because two files may hold one
+ * rule.
+ */
+export interface SourcedRule {
+  rule: Rule;
+  source: "user" | "project";
+}
+
+/**
+ * The two files as one policy. It is not a `Settings`, because a `Settings` is
+ * the shape of one file and a rule here names the file it came from.
+ */
 export interface Merged {
-  settings: Settings;
+  tools: NonNullable<Settings["tools"]>;
+  rules: Record<Decision, SourcedRule[]>;
+  defaultDecision: Decision;
+  verbosity: Verbosity;
+  /** The name of every tool entry that both files declared. */
   toolCollisions: string[];
-  /**
-   * Every rule the project file supplied. The merge drops the file a rule came
-   * from, and the session record names it, because two files may hold one rule.
-   */
-  projectRules: ReadonlySet<Rule>;
 }
 
 /**
@@ -280,18 +258,20 @@ export interface Merged {
  * take a union by key, and the user entry wins a collision.
  */
 export function mergeSettings(user: Settings, project: Settings): Merged {
-  const rules: NonNullable<Settings["rules"]> = {};
-  const projectRules = new Set<Rule>();
-  for (const group of DECISION_GROUPS) {
-    for (const rule of project.rules?.[group] ?? []) projectRules.add(rule);
-    const merged = [...(user.rules?.[group] ?? []), ...(project.rules?.[group] ?? [])];
-    if (merged.length > 0) rules[group] = merged;
-  }
+  const sourced = (settings: Settings, source: SourcedRule["source"], group: Decision) =>
+    (settings.rules?.[group] ?? []).map((rule): SourcedRule => ({ rule, source }));
+  const merged = (group: Decision) => [
+    ...sourced(user, "user", group),
+    ...sourced(project, "project", group),
+  ];
+
   return {
-    settings: { ...user, tools: { ...project.tools, ...user.tools }, rules },
+    tools: { ...project.tools, ...user.tools },
+    rules: { deny: merged("deny"), ask: merged("ask"), allow: merged("allow") },
+    defaultDecision: defaultDecisionOf(user),
+    verbosity: verbosityOf(user),
     toolCollisions: Object.keys(project.tools ?? {}).filter(
       (name) => user.tools?.[name] !== undefined,
     ),
-    projectRules,
   };
 }
