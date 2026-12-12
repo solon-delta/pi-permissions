@@ -34,8 +34,5 @@ check: | .cache
 fmt: | .cache
 	$(PODMAN) npx oxfmt "**/*.ts" "!tools/**"
 
-# Podman mounts this repository path only, so a parallel agent puts its git
-# worktree in a .wt directory inside it. Oxlint discovers the nested config
-# there and aborts on the duplicate plugin name, so nested discovery is off.
 lint: | .cache
-	$(PODMAN) npx oxlint --disable-nested-config
+	$(PODMAN) npx oxlint
