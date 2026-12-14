@@ -3,6 +3,9 @@
 This permission system decides whether a pi agent may run a tool call.
 A human owns the rules, and the permission system applies them before the call runs.
 The three decisions are allow, ask, and deny.
+A base assumption to this system is that all ai agents should be viewed as untrusted contractors.
+For this reason, the permission policy is based soley on deterministic rules.
+No ai must be used to judge the authorization of tool calls.
 
 Read the section "Ceilings" before you trust a rule.
 A ceiling names a case the permission system does not cover.
