@@ -28,7 +28,7 @@ function errors(entries: readonly AppendedEntry[]): ErrorEntry[] {
 }
 
 test("a matched deny rule writes a decision entry with the rule verbatim", async () => {
-  const host = startExtension({ settings: DENY_THE_DOTFILE });
+  const host = await startExtension({ settings: DENY_THE_DOTFILE });
 
   await host.call("peek", { path: "/project/.env" });
 
@@ -46,7 +46,7 @@ test("a matched deny rule writes a decision entry with the rule verbatim", async
 });
 
 test("a matched allow rule writes a decision entry with the matched snippet", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{ "rules": { "allow": [{ "tool": "bash", "pattern": "ls *" }] } }`,
   });
 
@@ -67,7 +67,7 @@ test("a matched allow rule writes a decision entry with the matched snippet", as
 });
 
 test("a path rule records the normalized value", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{ "rules": { "deny": [{ "tool": "read", "pattern": "**/.env" }] } }`,
   });
 
@@ -87,7 +87,7 @@ test("a path rule records the normalized value", async () => {
 });
 
 test("a human answer records decidedBy user", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "rules": { "ask": [{ "tool": "peek", "pattern": "**" }] }
@@ -112,7 +112,7 @@ test("a human answer records decidedBy user", async () => {
 });
 
 test("a human answer to an ask default records decidedBy user", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{ "tools": { "peek": { "arg": "path", "operator": "glob" } } }`,
     hasUI: true,
     answer: true,
@@ -128,7 +128,7 @@ test("a human answer to an ask default records decidedBy user", async () => {
 });
 
 test("a matched ask rule with no dialog records decidedBy ask-no-ui", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "defaultDecision": "deny",
@@ -153,7 +153,7 @@ test("a matched ask rule with no dialog records decidedBy ask-no-ui", async () =
 });
 
 test("a default decision records decidedBy default and no rule source", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "defaultDecision": "deny"
@@ -169,7 +169,7 @@ test("a default decision records decidedBy default and no rule source", async ()
 });
 
 test("a project rule records the project file as its source", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{ "tools": { "peek": { "arg": "path", "operator": "glob" } } }`,
     projectSettings: `{ "rules": { "allow": [{ "tool": "peek", "pattern": "**" }] } }`,
     projectTrusted: true,
@@ -191,7 +191,7 @@ test("a project rule records the project file as its source", async () => {
 });
 
 test("a load error writes an error entry with the message and the file", async () => {
-  const host = startExtension({ settings: `{ "tools": }` });
+  const host = await startExtension({ settings: `{ "tools": }` });
 
   await host.call("peek", { path: "/a" });
 
@@ -202,7 +202,7 @@ test("a load error writes an error entry with the message and the file", async (
 });
 
 test("a thrown handler writes an error entry that names no file", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "rules": { "ask": [{ "tool": "peek" }] }
@@ -219,7 +219,7 @@ test("a thrown handler writes an error entry that names no file", async () => {
 });
 
 test("a session that is not persisted keeps no record and throws nothing", async () => {
-  const host = startExtension({ settings: DENY_THE_DOTFILE, persisted: false });
+  const host = await startExtension({ settings: DENY_THE_DOTFILE, persisted: false });
 
   assert.equal((await host.call("peek", { path: "/project/.env" }))?.block, true);
   assert.equal(await host.call("peek", { path: "/project/a.ts" }), undefined);

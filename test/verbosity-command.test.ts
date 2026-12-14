@@ -14,7 +14,7 @@ const SETTINGS_FILE_NAME = "pi-permissions.json";
 
 test("the command takes one word, which is quiet, normal, or verbose", async () => {
   for (const word of ["quiet", "normal", "verbose"]) {
-    const host = startExtension({ settings: QUIET_ALLOW_BASH });
+    const host = await startExtension({ settings: QUIET_ALLOW_BASH });
     await host.sessionStart();
 
     await host.command(word);
@@ -28,7 +28,7 @@ test("the command takes one word, which is quiet, normal, or verbose", async () 
 });
 
 test("the command with no argument notifies the current level", async () => {
-  const host = startExtension({ settings: QUIET_ALLOW_BASH });
+  const host = await startExtension({ settings: QUIET_ALLOW_BASH });
   await host.sessionStart();
 
   await host.command("  ");
@@ -38,7 +38,7 @@ test("the command with no argument notifies the current level", async () => {
 });
 
 test("a bad argument notifies the three valid words", async () => {
-  const host = startExtension({ settings: QUIET_ALLOW_BASH });
+  const host = await startExtension({ settings: QUIET_ALLOW_BASH });
   await host.sessionStart();
 
   await host.command("loud");
@@ -52,7 +52,7 @@ test("a bad argument notifies the three valid words", async () => {
 });
 
 test("a new level reaches later lines only", async () => {
-  const host = startExtension({ settings: QUIET_ALLOW_BASH });
+  const host = await startExtension({ settings: QUIET_ALLOW_BASH });
   await host.sessionStart();
   await host.call("bash", { command: "ls" });
   // The quiet level hid this line, and the host exposes no call that redraws
@@ -67,7 +67,7 @@ test("a new level reaches later lines only", async () => {
 });
 
 test("the command writes no file", async () => {
-  const host = startExtension({ settings: QUIET_ALLOW_BASH });
+  const host = await startExtension({ settings: QUIET_ALLOW_BASH });
   await host.sessionStart();
   const path = join(host.agentDir, SETTINGS_FILE_NAME);
   const before = readFileSync(path, "utf8");
@@ -80,12 +80,12 @@ test("the command writes no file", async () => {
 });
 
 test("a restart reads the level from the settings file again", async () => {
-  const first = startExtension({ settings: QUIET_ALLOW_BASH });
+  const first = await startExtension({ settings: QUIET_ALLOW_BASH });
   await first.sessionStart();
   await first.command("verbose");
 
   // The same agent directory holds the untouched file, so this is the restart.
-  const second = startExtension({ agentDir: first.agentDir });
+  const second = await startExtension({ agentDir: first.agentDir });
   await second.sessionStart();
   await second.call("bash", { command: "ls" });
 

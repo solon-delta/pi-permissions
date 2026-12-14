@@ -10,7 +10,7 @@ const TWO_TOOLS = JSON.stringify({
 });
 
 test("a rule decides calls of a custom tool", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "scan": { "arg": "target", "operator": "path" } },
       "rules": { "deny": [{ "tool": "scan", "pattern": "**/.env", "message": "no secrets" }] }
@@ -23,7 +23,7 @@ test("a rule decides calls of a custom tool", async () => {
 });
 
 test("a tools key that names a built-in tool is a load error", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{ "tools": { "bash": { "arg": "command", "operator": "glob" } } }`,
   });
 
@@ -34,7 +34,7 @@ test("a tools key that names a built-in tool is a load error", async () => {
 });
 
 test("a call in scope with no declared argument warns once per tool per session", async () => {
-  const host = startExtension({ settings: TWO_TOOLS, hasUI: true, answer: true });
+  const host = await startExtension({ settings: TWO_TOOLS, hasUI: true, answer: true });
 
   await host.call("peek", { other: "/a" });
   await host.call("peek", { other: "/b" });
@@ -51,7 +51,7 @@ test("a call in scope with no declared argument warns once per tool per session"
 });
 
 test("a call that carries its declared argument warns not", async () => {
-  const host = startExtension({ settings: TWO_TOOLS, hasUI: true, answer: true });
+  const host = await startExtension({ settings: TWO_TOOLS, hasUI: true, answer: true });
 
   await host.call("peek", { path: "/a" });
   await host.call("unregistered", { other: "/a" });
@@ -60,7 +60,7 @@ test("a call that carries its declared argument warns not", async () => {
 });
 
 test("a non-string argument misses every rule and warns not", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "defaultDecision": "deny",
@@ -76,7 +76,7 @@ test("a non-string argument misses every rule and warns not", async () => {
 });
 
 test("a rule tool regex that matches no tool in scope warns at session start", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "rules": { "deny": [{ "tool": "peeek", "pattern": "**" }] }
@@ -91,7 +91,7 @@ test("a rule tool regex that matches no tool in scope warns at session start", a
 });
 
 test("a rule tool regex that matches a tool in scope warns not", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "rules": { "deny": [{ "tool": "peek|bash", "pattern": "**" }, { "tool": "read" }] }
@@ -104,7 +104,7 @@ test("a rule tool regex that matches a tool in scope warns not", async () => {
 });
 
 test("a warning leaves the permission system running", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{ "rules": { "deny": [
       { "tool": "peeek", "pattern": "**" },
       { "tool": "read", "pattern": "**/.env", "message": "no secrets" }

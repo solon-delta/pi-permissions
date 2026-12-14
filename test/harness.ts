@@ -1,22 +1,31 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type {
-  CustomToolCallEvent,
-  SessionStartEvent,
-  ToolCallEvent,
-  ToolCallEventResult,
+import {
+  createEventBus,
+  createExtensionRuntime,
+  type CustomToolCallEvent,
+  type ExtensionActions,
+  type ExtensionContextActions,
+  ExtensionRunner,
+  type ExtensionUIContext,
+  initTheme,
+  ModelRegistry,
+  ModelRuntime,
+  SessionManager,
+  type SessionStartEvent,
+  type ToolCallEvent,
+  type ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import start, {
-  type CommandHandler,
-  type PermissionContext,
-  type PermissionHandler,
-  type PermissionHost,
-  type PermissionRenderer,
-  type PermissionTheme,
-  type RecordEntry,
-  type SessionStartHandler,
-} from "../index.ts";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
+// pi declares this loader in its extensions module, and the package root
+// re-exports no name for it. So the harness reads the file itself.
+import { loadExtensionFromFactory } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js";
+import permissions, { type RecordEntry } from "../index.ts";
+
+// pi loads its theme once per process, and the renderer reads it. No test sets
+// a theme, so the harness loads the shipped one.
+initTheme();
 
 const ENV_AGENT_DIR = "PI_CODING_AGENT_DIR";
 const SETTINGS_FILE_NAME = "pi-permissions.json";
@@ -35,11 +44,16 @@ export interface FakeHostOptions {
   answer?: boolean;
   /** The failure message of every confirm dialog. The dialog works when absent. */
   confirmError?: string;
+  /**
+   * The failure message of every record append. The record works when absent.
+   * An append that fails inside the catch throws out of the handler.
+   */
+  appendError?: string;
   /** Whether project-local trust is active. */
   projectTrusted?: boolean;
   /**
    * Whether the session writes a file. An unpersisted session keeps no record,
-   * so the fake host drops every appended entry.
+   * so the host drops every appended entry.
    */
   persisted?: boolean;
   /**
@@ -53,11 +67,6 @@ export interface FakeHostOptions {
 export interface AppendedEntry {
   customType: string;
   data: RecordEntry;
-}
-
-interface FakeContext extends PermissionContext {
-  cwd: string;
-  isProjectTrusted(): boolean;
 }
 
 export interface FakeHost {
@@ -97,11 +106,25 @@ export function notificationsOfType(
   return notifications.filter((line) => line.startsWith(`${type}: `));
 }
 
+let registry: Promise<ModelRegistry> | undefined;
+
 /**
- * Start the permission system against a fake host. The settings files are real files
- * in a temporary directory, so no filesystem call is faked.
+ * pi's runner needs a model registry. No test calls a model, so one offline
+ * registry serves every run in the process.
  */
-export function startExtension(options: FakeHostOptions): FakeHost {
+function modelRegistry(): Promise<ModelRegistry> {
+  registry ??= ModelRuntime.create({ modelsPath: null, refreshOnCreate: false }).then(
+    (runtime) => new ModelRegistry(runtime),
+  );
+  return registry;
+}
+
+/**
+ * Start the permission system inside pi's own extension dispatch. The settings
+ * files are real files in a temporary directory, so no filesystem call is
+ * faked, and every event runs through the real runner.
+ */
+export async function startExtension(options: FakeHostOptions): Promise<FakeHost> {
   const agentDir = options.agentDir ?? mkdtempSync(join(tmpdir(), "pi-permissions-agent-"));
   const cwd = mkdtempSync(join(tmpdir(), "pi-permissions-cwd-"));
   if (options.settings !== undefined) {
@@ -113,80 +136,129 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     writeFileSync(join(configDir, SETTINGS_FILE_NAME), options.projectSettings);
   }
 
-  const confirms: string[] = [];
-  const notifications: string[] = [];
-  const ctx: FakeContext = {
-    hasUI: options.hasUI ?? false,
+  const runtime = createExtensionRuntime();
+  const extension = await loadExtensionFromFactory(permissions, cwd, createEventBus(), runtime);
+  const runner = new ExtensionRunner(
+    [extension],
+    runtime,
     cwd,
-    isProjectTrusted: () => options.projectTrusted ?? false,
-    ui: {
-      confirm: async (title, message) => {
-        confirms.push(`${title}: ${message}`);
-        if (options.confirmError !== undefined) throw new Error(options.confirmError);
-        return options.answer ?? false;
-      },
-      notify: (message, type) => {
-        notifications.push(`${type ?? "info"}: ${message}`);
-      },
-    },
-  };
-
-  let toolCall: PermissionHandler | undefined;
-  let sessionStart: SessionStartHandler | undefined;
-
-  // The host declares one `on` overload per event, so a single fake
-  // implementation sees the union of both handler types.
-  function register(
-    event: "tool_call" | "session_start",
-    handler: PermissionHandler | SessionStartHandler,
-  ): void {
-    if (event === "tool_call") {
-      // SAFETY: the tool_call overload of `on` takes this handler type only.
-      toolCall = handler as PermissionHandler;
-    } else {
-      // SAFETY: the session_start overload of `on` takes this handler type only.
-      sessionStart = handler as SessionStartHandler;
-    }
-  }
-
-  // The real host holds an unpersisted entry in memory and writes no file. A
-  // test reads the record, so the fake drops the entry instead.
-  const entries: AppendedEntry[] = [...(options.storedEntries ?? [])];
-  const screen: string[] = [];
-  const renderers = new Map<string, PermissionRenderer>();
+    SessionManager.inMemory(cwd),
+    await modelRegistry(),
+  );
 
   // The real theme wraps a line in terminal colours, which a human reads as
-  // plain text. So the fake theme returns the text itself.
-  const theme: PermissionTheme = { fg: (_color, text) => text };
+  // plain text. The runner carries it before any UI context arrives.
+  const theme = runner.getUIContext().theme;
+
+  const confirms: string[] = [];
+  const notifications: string[] = [];
+  const ui: ExtensionUIContext = {
+    confirm: async (title, message) => {
+      confirms.push(`${title}: ${message}`);
+      if (options.confirmError !== undefined) throw new Error(options.confirmError);
+      return options.answer ?? false;
+    },
+    notify: (message, type) => {
+      notifications.push(`${type ?? "info"}: ${message}`);
+    },
+    theme,
+    select: async () => undefined,
+    input: async () => undefined,
+    editor: async () => undefined,
+    custom: () => Promise.reject(new Error("the harness shows no custom component")),
+    onTerminalInput: () => () => {},
+    setStatus: () => {},
+    setWorkingMessage: () => {},
+    setWorkingVisible: () => {},
+    setWorkingIndicator: () => {},
+    setHiddenThinkingLabel: () => {},
+    setWidget: () => {},
+    setFooter: () => {},
+    setHeader: () => {},
+    setTitle: () => {},
+    pasteToEditor: () => {},
+    setEditorText: () => {},
+    getEditorText: () => "",
+    addAutocompleteProvider: () => {},
+    setEditorComponent: () => {},
+    getEditorComponent: () => undefined,
+    getAllThemes: () => [],
+    getTheme: () => undefined,
+    setTheme: () => ({ success: false, error: "the harness sets no theme" }),
+    getToolsExpanded: () => false,
+    setToolsExpanded: () => {},
+  };
+
+  // The real host holds an unpersisted entry in memory and writes no file. A
+  // test reads the record, so the host drops the entry instead.
+  const entries: AppendedEntry[] = [...(options.storedEntries ?? [])];
+  const screen: string[] = [];
 
   /** The lines one entry prints now. A hidden entry prints nothing. */
   function render({ customType, data }: AppendedEntry, expanded: boolean): string[] {
-    const renderer = renderers.get(customType);
-    if (renderer === undefined) {
+    const line = runner.getEntryRenderer(customType);
+    if (line === undefined) {
       throw new Error(`the permission system registered no renderer for ${customType}`);
     }
-    const component = renderer({ customType, data }, { expanded }, theme);
+    const component = line(
+      { type: "custom", id: "entry-1", parentId: null, timestamp: "", customType, data },
+      { expanded },
+      theme,
+    );
     // The width is wide enough that no line wraps, and the component pads
-    // every line to it.
-    return component === undefined ? [] : component.render(200).map((line) => line.trim());
+    // every line to it. The theme colours every line, and a human reads the
+    // text alone, so the colour sequences come off.
+    return component === undefined
+      ? []
+      : component.render(200).map((text) => stripTerminalSequences(text).trim());
   }
 
-  let command: CommandHandler | undefined;
-  const pi: PermissionHost = {
-    on: register,
+  const actions: ExtensionActions = {
     appendEntry: (customType, data) => {
+      if (options.appendError !== undefined) throw new Error(options.appendError);
       if (!(options.persisted ?? true)) return;
-      entries.push({ customType, data });
-      screen.push(...render({ customType, data }, false));
+      // SAFETY: pi types the payload as the caller's own type, and the
+      // permission system appends a record entry on every call.
+      const entry: AppendedEntry = { customType, data: data as RecordEntry };
+      entries.push(entry);
+      screen.push(...render(entry, false));
     },
-    registerEntryRenderer: (customType, renderer) => {
-      renderers.set(customType, renderer);
-    },
-    registerCommand: (_name, options) => {
-      command = options.handler;
-    },
+    sendMessage: () => {},
+    sendUserMessage: () => {},
+    setSessionName: () => {},
+    getSessionName: () => undefined,
+    setLabel: () => {},
+    getActiveTools: () => [],
+    getAllTools: () => [],
+    setActiveTools: () => {},
+    refreshTools: () => {},
+    getCommands: () => [],
+    setModel: async () => false,
+    getThinkingLevel: () => "off",
+    setThinkingLevel: () => {},
   };
-  start(pi);
+
+  const contextActions: ExtensionContextActions = {
+    isProjectTrusted: () => options.projectTrusted ?? false,
+    getModel: () => undefined,
+    getScopedModels: () => [],
+    isIdle: () => true,
+    getSignal: () => undefined,
+    abort: () => {},
+    hasPendingMessages: () => false,
+    shutdown: () => {},
+    getContextUsage: () => undefined,
+    compact: () => {},
+    getSystemPrompt: () => "",
+  };
+
+  runner.bindCore(actions, contextActions);
+  runner.bindCommandContext();
+  runner.setUIContext(ui, options.hasUI === true ? "tui" : "print");
+  // pi reads hasUI from the UI context it holds, and its no-UI context drops
+  // every notification. A headless test still reads the notifications, so the
+  // host keeps this UI context and answers hasUI itself.
+  runner.hasUI = () => options.hasUI ?? false;
 
   return {
     agentDir,
@@ -197,23 +269,19 @@ export function startExtension(options: FakeHostOptions): FakeHost {
     screen,
     transcript: (expanded = false) => entries.flatMap((entry) => render(entry, expanded)),
     call: async (toolName, input) => {
-      if (toolCall === undefined)
-        throw new Error("the permission system registered no tool_call handler");
       const event: ToolCallEvent = { type: "tool_call", toolCallId: "call-1", toolName, input };
       process.env[ENV_AGENT_DIR] = agentDir;
-      return toolCall(event, ctx);
+      return runner.emitToolCall(event);
     },
     sessionStart: async (reason) => {
-      if (sessionStart === undefined) {
-        throw new Error("the permission system registered no session_start handler");
-      }
       process.env[ENV_AGENT_DIR] = agentDir;
-      await sessionStart({ type: "session_start", reason: reason ?? "startup" }, ctx);
+      await runner.emit({ type: "session_start", reason: reason ?? "startup" });
     },
     command: async (args) => {
+      const command = runner.getCommand("permissions-verbosity");
       if (command === undefined) throw new Error("the permission system registered no command");
       process.env[ENV_AGENT_DIR] = agentDir;
-      await command(args, ctx);
+      await command.handler(args, runner.createCommandContext());
     },
   };
 }

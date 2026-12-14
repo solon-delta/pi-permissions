@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { startExtension } from "./harness.ts";
 
 test("a trusted project file widens the allow group", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     projectTrusted: true,
     settings: `{ "defaultDecision": "deny" }`,
     projectSettings: `{ "rules": { "allow": [{ "tool": "bash", "pattern": "make *" }] } }`,
@@ -13,7 +13,7 @@ test("a trusted project file widens the allow group", async () => {
 });
 
 test("each decision group concatenates across the two files", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     projectTrusted: true,
     settings: `{ "rules": { "deny": [{ "tool": "read", "pattern": "**/.env", "message": "no env" }] } }`,
     projectSettings: `{ "rules": { "deny": [{ "tool": "read", "pattern": "**/*.pem", "message": "no key" }] } }`,
@@ -30,7 +30,7 @@ test("each decision group concatenates across the two files", async () => {
 });
 
 test("a user deny beats a project allow", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     projectTrusted: true,
     settings: `{ "rules": { "deny": [{ "tool": "bash", "pattern": "make deploy", "message": "not from here" }] } }`,
     projectSettings: `{ "rules": { "allow": [{ "tool": "bash", "pattern": "make *" }] } }`,
@@ -43,7 +43,7 @@ test("a user deny beats a project allow", async () => {
 });
 
 test("the tools sections take a union by key", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     projectTrusted: true,
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "path" } },
@@ -66,7 +66,7 @@ test("the tools sections take a union by key", async () => {
 });
 
 test("the user file wins a tools collision, and the collision warns", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     projectTrusted: true,
     settings: `{
       "tools": { "scan": { "arg": "path", "operator": "path" } },
@@ -90,7 +90,7 @@ test("the user file wins a tools collision, and the collision warns", async () =
 });
 
 test("an untrusted project file is never read", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     projectTrusted: false,
     settings: `{ "rules": { "allow": [{ "tool": "read" }] } }`,
     projectSettings: `{ "nonsense": true }`,
@@ -103,7 +103,7 @@ test("an untrusted project file is never read", async () => {
 });
 
 test("a project file that names defaultDecision fails to load", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     projectTrusted: true,
     projectSettings: `{ "defaultDecision": "allow" }`,
   });
@@ -115,7 +115,7 @@ test("a project file that names defaultDecision fails to load", async () => {
 });
 
 test("a project file that names verbosity fails to load", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     projectTrusted: true,
     projectSettings: `{ "verbosity": "quiet" }`,
   });
