@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { PermissionHost } from "../index.ts";
 import { startExtension } from "./harness.ts";
 
 const READ_TOOL = JSON.stringify({
@@ -12,13 +10,8 @@ function settingsWith(rules: string): string {
   return `{ "tools": { "peek": { "arg": "path", "operator": "glob" } }, "rules": ${rules} }`;
 }
 
-test("the real host api satisfies the permission system seam", () => {
-  const narrow = (api: ExtensionAPI): PermissionHost => api;
-  assert.ok(narrow);
-});
-
 test("a deny rule blocks the call and hands the rule message to the host", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: settingsWith(
       `{ "deny": [{ "tool": "peek", "pattern": "**/.env", "message": "no secrets" }] }`,
     ),
@@ -30,7 +23,7 @@ test("a deny rule blocks the call and hands the rule message to the host", async
 });
 
 test("a deny rule with no message blocks with a reason that names the tool", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: settingsWith(`{ "deny": [{ "tool": "peek", "pattern": "**/.env" }] }`),
   });
 
@@ -41,7 +34,7 @@ test("a deny rule with no message blocks with a reason that names the tool", asy
 });
 
 test("an allow rule returns no block", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: settingsWith(`{ "allow": [{ "tool": "peek", "pattern": "**/*.ts" }] }`),
   });
 
@@ -51,7 +44,7 @@ test("an allow rule returns no block", async () => {
 });
 
 test("the deny block wins over the ask block and the allow block", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     hasUI: true,
     answer: true,
     settings: settingsWith(`{
@@ -68,7 +61,7 @@ test("the deny block wins over the ask block and the allow block", async () => {
 });
 
 test("the ask block wins over the allow block", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     hasUI: true,
     answer: false,
     settings: settingsWith(`{
@@ -84,13 +77,13 @@ test("the ask block wins over the allow block", async () => {
 });
 
 test("order inside a block changes no outcome", async () => {
-  const narrowFirst = startExtension({
+  const narrowFirst = await startExtension({
     settings: settingsWith(`{ "deny": [
       { "tool": "peek", "pattern": "**/.env", "message": "narrow" },
       { "tool": "peek", "pattern": "**", "message": "broad" }
     ] }`),
   });
-  const broadFirst = startExtension({
+  const broadFirst = await startExtension({
     settings: settingsWith(`{ "deny": [
       { "tool": "peek", "pattern": "**", "message": "broad" },
       { "tool": "peek", "pattern": "**/.env", "message": "narrow" }
@@ -109,7 +102,7 @@ test("order inside a block changes no outcome", async () => {
 });
 
 test("a rule with no pattern matches every call of the tool", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: settingsWith(`{ "allow": [{ "tool": "peek" }] }`),
   });
 
@@ -118,7 +111,7 @@ test("a rule with no pattern matches every call of the tool", async () => {
 });
 
 test("a tool field is a regex, so one rule covers several tools", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": {
         "peek": { "arg": "path", "operator": "glob" },
@@ -133,7 +126,7 @@ test("a tool field is a regex, so one rule covers several tools", async () => {
 });
 
 test("a tool regex does not match a longer tool name", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     hasUI: true,
     answer: true,
     settings: `{
@@ -147,7 +140,7 @@ test("a tool regex does not match a longer tool name", async () => {
 });
 
 test("a dotfile matches a glob pattern", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: settingsWith(
       `{ "deny": [{ "tool": "peek", "pattern": "/project/*", "message": "inside" }] }`,
     ),
@@ -160,8 +153,8 @@ test("a dotfile matches a glob pattern", async () => {
 });
 
 test("an unmatched call takes the default decision, which ships as ask", async () => {
-  const allowed = startExtension({ settings: READ_TOOL, hasUI: true, answer: true });
-  const refused = startExtension({ settings: READ_TOOL, hasUI: true, answer: false });
+  const allowed = await startExtension({ settings: READ_TOOL, hasUI: true, answer: true });
+  const refused = await startExtension({ settings: READ_TOOL, hasUI: true, answer: false });
 
   assert.equal(await allowed.call("peek", { path: "/a" }), undefined);
   assert.equal(allowed.confirms.length, 1);
@@ -169,7 +162,7 @@ test("an unmatched call takes the default decision, which ships as ask", async (
 });
 
 test("a file default decision replaces ask", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     hasUI: true,
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
@@ -184,7 +177,7 @@ test("a file default decision replaces ask", async () => {
 test("a missing file, an empty object, and an empty block behave the same way", async () => {
   const results = [];
   for (const settings of [undefined, "{}", `{ "rules": { "deny": [] } }`]) {
-    const host = startExtension({ settings, hasUI: true, answer: false });
+    const host = await startExtension({ settings, hasUI: true, answer: false });
     results.push(await host.call("peek", { path: "/a" }));
   }
 
@@ -193,7 +186,7 @@ test("a missing file, an empty object, and an empty block behave the same way", 
 });
 
 test("a tool with no entry takes the default decision", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     hasUI: true,
     answer: false,
     settings: settingsWith(`{ "allow": [{ "tool": ".*" }] }`),
@@ -205,7 +198,7 @@ test("a tool with no entry takes the default decision", async () => {
 });
 
 test("a non-string value and an absent argument match no pattern rule", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     hasUI: true,
     answer: false,
     settings: settingsWith(`{ "allow": [{ "tool": "peek", "pattern": "**" }] }`),
@@ -216,7 +209,7 @@ test("a non-string value and an absent argument match no pattern rule", async ()
 });
 
 test("a rule with no pattern still matches a call whose argument is absent", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: settingsWith(`{ "deny": [{ "tool": "peek", "message": "the tool is off" }] }`),
   });
 
@@ -227,7 +220,7 @@ test("a rule with no pattern still matches a call whose argument is absent", asy
 });
 
 test("an ask rule with no UI takes the default decision", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     hasUI: false,
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
@@ -240,13 +233,13 @@ test("an ask rule with no UI takes the default decision", async () => {
 });
 
 test("an ask default with no UI denies", async () => {
-  const host = startExtension({ settings: READ_TOOL, hasUI: false });
+  const host = await startExtension({ settings: READ_TOOL, hasUI: false });
 
   assert.equal((await host.call("peek", { path: "/a" }))?.block, true);
 });
 
 test("the handler changes no event input", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: settingsWith(`{ "deny": [{ "tool": "peek", "pattern": "**" }] }`),
   });
   const input = { path: "/project/.env" };

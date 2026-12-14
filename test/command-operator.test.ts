@@ -16,7 +16,7 @@ function allowOnly(...patterns: readonly string[]): string {
 const ALLOW_EVERY_CALL = rules(`{ "allow": [{ "tool": ".*" }] }`);
 
 test("the bash entry is in scope with no tools section", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: rules(`{ "deny": [{ "tool": "bash", "message": "the shell is off" }] }`),
   });
 
@@ -27,7 +27,7 @@ test("the bash entry is in scope with no tools section", async () => {
 });
 
 test("a deny on any snippet blocks the call", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "defaultDecision": "allow",
       "rules": { "deny": [{ "tool": "bash", "pattern": "rm *", "message": "no rm" }] }
@@ -42,7 +42,7 @@ test("a deny on any snippet blocks the call", async () => {
 });
 
 test("the bash option is on, so a star crosses a slash", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "defaultDecision": "allow",
       "rules": { "deny": [{ "tool": "bash", "pattern": "rm *", "message": "no rm" }] }
@@ -56,7 +56,7 @@ test("the bash option is on, so a star crosses a slash", async () => {
 });
 
 test("a pattern stays anchored, so an ls rule does not reach lsof", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "defaultDecision": "allow",
       "rules": { "deny": [{ "tool": "bash", "pattern": "ls *", "message": "no ls" }] }
@@ -67,20 +67,20 @@ test("a pattern stays anchored, so an ls rule does not reach lsof", async () => 
 });
 
 test("an allow needs every snippet, so an allowed command carries no second one", async () => {
-  const host = startExtension({ settings: allowOnly("ls *") });
+  const host = await startExtension({ settings: allowOnly("ls *") });
 
   assert.equal(await host.call("bash", { command: "ls -la" }), undefined);
   assert.equal((await host.call("bash", { command: "ls && rm -rf /" }))?.block, true);
 });
 
 test("a snippet drops the quoting", async () => {
-  const host = startExtension({ settings: allowOnly("ls *") });
+  const host = await startExtension({ settings: allowOnly("ls *") });
 
   assert.equal(await host.call("bash", { command: `ls "-la" '/tmp'` }), undefined);
 });
 
 test("a snippet drops an environment prefix", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "defaultDecision": "allow",
       "rules": { "deny": [{ "tool": "bash", "pattern": "rm *", "message": "no rm" }] }
@@ -94,7 +94,7 @@ test("a snippet drops an environment prefix", async () => {
 });
 
 test("a redirect is its own snippet, so no command pattern covers it", async () => {
-  const host = startExtension({ settings: allowOnly("cat *") });
+  const host = await startExtension({ settings: allowOnly("cat *") });
 
   assert.equal(
     (await host.call("bash", { command: "cat x > ~/.ssh/authorized_keys" }))?.block,
@@ -103,14 +103,14 @@ test("a redirect is its own snippet, so no command pattern covers it", async () 
 });
 
 test("a redirect snippet is the operator plus its target", async () => {
-  const host = startExtension({ settings: allowOnly("cat *", "> /tmp/*") });
+  const host = await startExtension({ settings: allowOnly("cat *", "> /tmp/*") });
 
   assert.equal(await host.call("bash", { command: "cat x > /tmp/out" }), undefined);
   assert.equal((await host.call("bash", { command: "cat x > /etc/passwd" }))?.block, true);
 });
 
 test("a nested command is its own snippet", async () => {
-  const host = startExtension({ settings: allowOnly("echo *", "curl *") });
+  const host = await startExtension({ settings: allowOnly("echo *", "curl *") });
 
   // The substitution hides a pipe into a shell, and the nested `sh` snippet
   // misses the allow list.
@@ -119,7 +119,7 @@ test("a nested command is its own snippet", async () => {
 });
 
 test("a backtick pair and a process substitution nest the same way", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "defaultDecision": "allow",
       "rules": { "deny": [{ "tool": "bash", "pattern": "rm *", "message": "no rm" }] }
@@ -136,7 +136,7 @@ test("a backtick pair and a process substitution nest the same way", async () =>
 });
 
 test("a program name that is not a literal word is denied, and no rule switches that off", async () => {
-  const host = startExtension({ settings: ALLOW_EVERY_CALL });
+  const host = await startExtension({ settings: ALLOW_EVERY_CALL });
 
   const result = await host.call("bash", { command: `IFS=X; cmd=lsXal; $cmd` });
 
@@ -146,7 +146,7 @@ test("a program name that is not a literal word is denied, and no rule switches 
 });
 
 test("the names eval, source, and dot are denied", async () => {
-  const host = startExtension({ settings: ALLOW_EVERY_CALL });
+  const host = await startExtension({ settings: ALLOW_EVERY_CALL });
 
   for (const command of [`eval "rm -rf /"`, "source ./x.sh", ". ./x.sh"]) {
     const result = await host.call("bash", { command });
@@ -156,7 +156,7 @@ test("the names eval, source, and dot are denied", async () => {
 });
 
 test("an unresolved expansion in an argument is denied, and the message names the remedy", async () => {
-  const host = startExtension({ settings: ALLOW_EVERY_CALL });
+  const host = await startExtension({ settings: ALLOW_EVERY_CALL });
 
   const result = await host.call("bash", { command: "rm -rf $HOME/build" });
 
@@ -165,7 +165,7 @@ test("an unresolved expansion in an argument is denied, and the message names th
 });
 
 test("an unresolved expansion in a redirect target is denied", async () => {
-  const host = startExtension({ settings: ALLOW_EVERY_CALL });
+  const host = await startExtension({ settings: ALLOW_EVERY_CALL });
 
   const result = await host.call("bash", { command: "echo hi > ${HOME}/out" });
 
@@ -174,7 +174,7 @@ test("an unresolved expansion in a redirect target is denied", async () => {
 });
 
 test("a tilde and a filename glob stay usable", async () => {
-  const host = startExtension({ settings: allowOnly("ls *") });
+  const host = await startExtension({ settings: allowOnly("ls *") });
 
   for (const command of ["ls ~/Documents", "ls *.ts", "ls ~"]) {
     assert.equal(await host.call("bash", { command }), undefined, command);
@@ -182,7 +182,7 @@ test("a tilde and a filename glob stay usable", async () => {
 });
 
 test("a parse error blocks the call", async () => {
-  const host = startExtension({ settings: ALLOW_EVERY_CALL });
+  const host = await startExtension({ settings: ALLOW_EVERY_CALL });
 
   for (const command of ["ls |", `echo "unterminated`, "if true; then"]) {
     const result = await host.call("bash", { command });
@@ -193,13 +193,13 @@ test("a parse error blocks the call", async () => {
 
 test("a heredoc body is data, so it names no command", async () => {
   // The command carries no argument, so its snippet is the bare program name.
-  const host = startExtension({ settings: allowOnly("cat", "<< *") });
+  const host = await startExtension({ settings: allowOnly("cat", "<< *") });
 
   assert.equal(await host.call("bash", { command: "cat <<EOF\nrm -rf /\nEOF\n" }), undefined);
 });
 
 test("a command value that holds no string matches no pattern rule", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     hasUI: true,
     answer: false,
     settings: rules(`{ "allow": [{ "tool": "bash", "pattern": "*" }] }`),
@@ -210,7 +210,7 @@ test("a command value that holds no string matches no pattern rule", async () =>
 });
 
 test("a declaration command is a snippet, so a deny can see it", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "defaultDecision": "allow",
       "rules": { "deny": [{ "tool": "bash", "pattern": "export PATH=*", "message": "no path" }] }
@@ -225,7 +225,7 @@ test("a declaration command is a snippet, so a deny can see it", async () => {
 });
 
 test("an unset and a declare reach a rule the same way", async () => {
-  const host = startExtension({ settings: allowOnly("unset *", "declare *", "local *") });
+  const host = await startExtension({ settings: allowOnly("unset *", "declare *", "local *") });
 
   for (const command of ["unset FOO", "declare -a x=(1 2)", "local y=1"]) {
     assert.equal(await host.call("bash", { command }), undefined, command);
@@ -234,7 +234,7 @@ test("an unset and a declare reach a rule the same way", async () => {
 });
 
 test("an unresolved expansion inside a declaration is denied", async () => {
-  const host = startExtension({ settings: ALLOW_EVERY_CALL });
+  const host = await startExtension({ settings: ALLOW_EVERY_CALL });
 
   const result = await host.call("bash", { command: "export PATH=/tmp:$PATH" });
 
@@ -243,8 +243,8 @@ test("an unresolved expansion inside a declaration is denied", async () => {
 });
 
 test("a herestring is its own snippet, and its expansion is denied", async () => {
-  const allowed = startExtension({ settings: allowOnly("cat", "<<< ok") });
-  const expanded = startExtension({ settings: ALLOW_EVERY_CALL });
+  const allowed = await startExtension({ settings: allowOnly("cat", "<<< ok") });
+  const expanded = await startExtension({ settings: ALLOW_EVERY_CALL });
 
   assert.equal(await allowed.call("bash", { command: "cat <<< ok" }), undefined);
   assert.equal((await allowed.call("bash", { command: "cat <<< other" }))?.block, true);
@@ -254,7 +254,7 @@ test("a herestring is its own snippet, and its expansion is denied", async () =>
 });
 
 test("a redirect snippet keeps its file descriptor", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "defaultDecision": "allow",
       "rules": { "deny": [{ "tool": "bash", "pattern": "2> *", "message": "no stderr file" }] }
@@ -270,7 +270,7 @@ test("a redirect snippet keeps its file descriptor", async () => {
 });
 
 test("a descriptor duplication keeps the spelling a rule author writes", async () => {
-  const host = startExtension({ settings: allowOnly("ls *", "2>&1", ">&2", "2>&-") });
+  const host = await startExtension({ settings: allowOnly("ls *", "2>&1", ">&2", "2>&-") });
 
   for (const command of ["ls -la 2>&1", "ls -la >&2", "ls -la 2>&-"]) {
     assert.equal(await host.call("bash", { command }), undefined, command);

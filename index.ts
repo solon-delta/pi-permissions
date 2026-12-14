@@ -1,10 +1,9 @@
 import { join } from "node:path";
 import {
   CONFIG_DIR_NAME,
+  type ExtensionAPI,
+  type ExtensionContext,
   getAgentDir,
-  type SessionStartEvent,
-  type ToolCallEvent,
-  type ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
 import { decide, type DecisionWalk } from "./src/decide.ts";
 import {
@@ -47,54 +46,13 @@ export type {
   RecordEntry,
 };
 
-/** The part of the host context the permission system reads. */
-export interface PermissionContext {
-  hasUI: boolean;
-  /** The working directory, which a relative path pattern is relative to. */
-  cwd: string;
-  /** Whether the human trusts this project, which gates the project file. */
-  isProjectTrusted(): boolean;
-  ui: {
-    confirm(title: string, message: string): Promise<boolean>;
-    notify(message: string, type?: "info" | "warning" | "error"): void;
-  };
-}
-
-export type PermissionHandler = (
-  event: ToolCallEvent,
-  ctx: PermissionContext,
-) => Promise<ToolCallEventResult | void>;
-
-export type SessionStartHandler = (
-  event: SessionStartEvent,
-  ctx: PermissionContext,
-) => Promise<void>;
-
-/**
- * One run of the extension's command. The argument string arrives verbatim,
- * and the host reads no value from the result.
- */
-export type CommandHandler = (args: string, ctx: PermissionContext) => Promise<void>;
-
-/** The part of the host extension API the permission system uses. */
-export interface PermissionHost {
-  on(event: "tool_call", handler: PermissionHandler): void;
-  on(event: "session_start", handler: SessionStartHandler): void;
-  /** Append one session entry. The host supplies the id and the timestamp. */
-  appendEntry(customType: string, data: RecordEntry): void;
-  /** Register the printer of one entry type. The host replays it on a resume. */
-  registerEntryRenderer(customType: string, renderer: PermissionRenderer): void;
-  /** Register one slash command. The name carries no slash. */
-  registerCommand(name: string, options: { description: string; handler: CommandHandler }): void;
-}
-
 /**
  * Resolve an ask into an answer. With UI the human answers. Without UI the
  * walk stops, so a matched ask rule takes the default decision, and an ask
  * default resolves to deny.
  */
 async function resolveAsk(
-  ctx: PermissionContext,
+  ctx: ExtensionContext,
   toolName: string,
   walk: DecisionWalk,
   defaultDecision: Decision,
@@ -124,7 +82,7 @@ async function resolveAsk(
  * Merge the user file with the project file. A cloned repository must not
  * widen the policy, so the project file is read under project trust only.
  */
-function loadPolicy(ctx: PermissionContext): Policy {
+function loadPolicy(ctx: ExtensionContext): Policy {
   const user = loadSettings(join(getAgentDir(), SETTINGS_FILE_NAME));
   const project = ctx.isProjectTrusted()
     ? loadProjectSettings(join(ctx.cwd, CONFIG_DIR_NAME, SETTINGS_FILE_NAME))
@@ -132,7 +90,7 @@ function loadPolicy(ctx: PermissionContext): Policy {
   return policyOf(user, project, ctx.cwd);
 }
 
-export default function (pi: PermissionHost) {
+export default function (pi: ExtensionAPI) {
   let loaded: Policy | undefined;
   // The level the human set in the file. The renderer runs before the first
   // tool call on a resume, so it starts at the shipped level.
@@ -143,7 +101,7 @@ export default function (pi: PermissionHost) {
   const append: Appender = (customType, data) => pi.appendEntry(customType, data);
 
   /** The policy, compiled once per session and held for every later call. */
-  function load(ctx: PermissionContext): Policy {
+  function load(ctx: ExtensionContext): Policy {
     if (loaded === undefined) {
       loaded = loadPolicy(ctx);
       verbosity = loaded.verbosity;
@@ -210,8 +168,10 @@ export default function (pi: PermissionHost) {
     }
   });
 
-  // The host loop has no try and catch, so a thrown handler would let the tool
-  // run. This body wraps itself and blocks on every error.
+  // The host dispatch catches nothing, so a thrown handler reaches the agent.
+  // The agent then blocks the call with the raw error text, which reads as a
+  // refusal and leaves no record. So this body wraps itself and blocks with its
+  // own wording.
   pi.on("tool_call", async (event, ctx) => {
     try {
       const policy = load(ctx);

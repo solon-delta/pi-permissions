@@ -18,7 +18,7 @@ function written(host: FakeHost): string {
  * entry at all.
  */
 async function freshInstall(): Promise<FakeHost> {
-  const host = startExtension({ hasUI: true, answer: false });
+  const host = await startExtension({ hasUI: true, answer: false });
   await host.sessionStart();
   return host;
 }
@@ -37,7 +37,7 @@ async function decisionOf(
 }
 
 test("the user file is written on session start when it is absent", async () => {
-  const host = startExtension({});
+  const host = await startExtension({});
 
   await host.sessionStart();
 
@@ -48,7 +48,7 @@ test("the user file is written on session start when it is absent", async () => 
 });
 
 test("the project file is never written", async () => {
-  const host = startExtension({});
+  const host = await startExtension({});
 
   await host.sessionStart();
 
@@ -57,7 +57,7 @@ test("the project file is never written", async () => {
 
 test("a later run leaves the file the human wrote alone", async () => {
   const mine = `{ "defaultDecision": "deny" }`;
-  const host = startExtension({ settings: mine, hasUI: true, answer: true });
+  const host = await startExtension({ settings: mine, hasUI: true, answer: true });
 
   await host.sessionStart();
 
@@ -70,7 +70,7 @@ test("a later run leaves the file the human wrote alone", async () => {
 });
 
 test("a file the human emptied to an empty object stays that way", async () => {
-  const host = startExtension({ settings: "{}" });
+  const host = await startExtension({ settings: "{}" });
 
   await host.sessionStart();
 
@@ -82,7 +82,7 @@ test("a failed write warns, and every call in scope then asks", async () => {
   // including root.
   const file = join(mkdtempSync(join(tmpdir(), "pi-permissions-blocked-")), "not-a-directory");
   writeFileSync(file, "");
-  const host = startExtension({ agentDir: join(file, "agent"), hasUI: true, answer: false });
+  const host = await startExtension({ agentDir: join(file, "agent"), hasUI: true, answer: false });
 
   await host.sessionStart();
 

@@ -23,7 +23,7 @@ function askAboutPeek(verbosity: string): string {
 }
 
 test("a deny line holds the decision word, the tool name, and the message", async () => {
-  const host = startExtension({ settings: DENY_THE_REMOVE });
+  const host = await startExtension({ settings: DENY_THE_REMOVE });
 
   await host.call("bash", { command: "rm -rf build" });
 
@@ -31,7 +31,7 @@ test("a deny line holds the decision word, the tool name, and the message", asyn
 });
 
 test("a rule with no message shows no message", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{ "rules": { "deny": [{ "tool": "bash", "pattern": "rm *" }] } }`,
   });
 
@@ -41,7 +41,7 @@ test("a rule with no message shows no message", async () => {
 });
 
 test("an expanded line adds the rule tool regex and the pattern", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "rules": {
         "deny": [{ "tool": "bash|peek", "pattern": "rm *", "message": "no removal" }]
@@ -57,7 +57,7 @@ test("an expanded line adds the rule tool regex and the pattern", async () => {
 });
 
 test("a line never repeats the tool call", async () => {
-  const host = startExtension({ settings: DENY_THE_REMOVE });
+  const host = await startExtension({ settings: DENY_THE_REMOVE });
 
   await host.call("bash", { command: "rm -rf build" });
 
@@ -69,7 +69,7 @@ test("a line never repeats the tool call", async () => {
 });
 
 test("quiet hides an ask and an allow", async () => {
-  const host = startExtension({ settings: askAboutPeek("quiet"), hasUI: true, answer: true });
+  const host = await startExtension({ settings: askAboutPeek("quiet"), hasUI: true, answer: true });
 
   await host.call("peek", { path: "/a.ts" });
   await host.call("bash", { command: "ls" });
@@ -78,7 +78,7 @@ test("quiet hides an ask and an allow", async () => {
 });
 
 test("quiet prints a deny", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "verbosity": "quiet",
       "rules": { "deny": [{ "tool": "bash", "pattern": "rm *", "message": "no removal" }] }
@@ -91,7 +91,7 @@ test("quiet prints a deny", async () => {
 });
 
 test("normal prints an ask and hides an allow", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "rules": {
@@ -111,7 +111,7 @@ test("normal prints an ask and hides an allow", async () => {
 });
 
 test("normal prints an ask the default decision opened", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{ "tools": { "peek": { "arg": "path", "operator": "glob" } } }`,
     hasUI: true,
     answer: true,
@@ -124,7 +124,7 @@ test("normal prints an ask the default decision opened", async () => {
 });
 
 test("normal prints an ask that reached no dialog", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "defaultDecision": "allow",
@@ -140,7 +140,7 @@ test("normal prints an ask that reached no dialog", async () => {
 });
 
 test("verbose prints an allow", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "verbosity": "verbose",
       "rules": { "allow": [{ "tool": "bash", "pattern": "**" }] }
@@ -154,7 +154,7 @@ test("verbose prints an allow", async () => {
 
 test("an error prints at the quietest level", async () => {
   // A hidden error would hide a blocked call, so quiet prints this line too.
-  const host = startExtension({
+  const host = await startExtension({
     settings: askAboutPeek("quiet"),
     hasUI: true,
     confirmError: "the dialog is gone",
@@ -166,7 +166,7 @@ test("an error prints at the quietest level", async () => {
 });
 
 test("a hidden line renders nothing, and the record still holds the decision", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "verbosity": "quiet",
       "rules": { "allow": [{ "tool": "bash", "pattern": "**" }] }
@@ -181,7 +181,7 @@ test("a hidden line renders nothing, and the record still holds the decision", a
 });
 
 test("a resumed session replays every stored decision at the level then in force", async () => {
-  const first = startExtension({
+  const first = await startExtension({
     settings: `{
       "verbosity": "quiet",
       "rules": {
@@ -197,7 +197,7 @@ test("a resumed session replays every stored decision at the level then in force
 
   // The human raised the level, then resumed the session. The audit of the
   // stored decisions runs at the new level.
-  const resumed = startExtension({
+  const resumed = await startExtension({
     settings: `{
       "verbosity": "verbose",
       "rules": {

@@ -24,7 +24,7 @@ const BAD_FILES: readonly (readonly [string, string])[] = [
 
 for (const [name, settings] of BAD_FILES) {
   test(`${name} blocks every call`, async () => {
-    const host = startExtension({ settings, hasUI: true, answer: true });
+    const host = await startExtension({ settings, hasUI: true, answer: true });
 
     const first = await host.call("peek", { path: "/a" });
     const second = await host.call("peek", { path: "/b" });
@@ -38,7 +38,7 @@ for (const [name, settings] of BAD_FILES) {
 }
 
 test("a valid file holds every top-level key", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "rules": { "deny": [], "ask": [], "allow": [{ "tool": "peek", "pattern": "**" }] },
@@ -51,7 +51,7 @@ test("a valid file holds every top-level key", async () => {
 });
 
 test("an uncompilable tool regex blocks the call", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "rules": { "deny": [{ "tool": "peek(" }] }

@@ -24,7 +24,7 @@ function askThenBroaderAllow(defaultDecision: string): string {
 }
 
 test("a matched ask rule opens a dialog and names the tool", async () => {
-  const host = startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: true });
+  const host = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: true });
 
   await host.call("peek", { path: "/project/a.ts" });
 
@@ -34,8 +34,8 @@ test("a matched ask rule opens a dialog and names the tool", async () => {
 });
 
 test("a yes answer runs the call and a no answer blocks it", async () => {
-  const allowed = startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: true });
-  const refused = startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: false });
+  const allowed = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: true });
+  const refused = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: false });
 
   assert.equal(await allowed.call("peek", { path: "/project/a.ts" }), undefined);
 
@@ -46,7 +46,7 @@ test("a yes answer runs the call and a no answer blocks it", async () => {
 });
 
 test("the answer covers one call only, so a later identical call asks again", async () => {
-  const host = startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: true });
+  const host = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: true });
 
   assert.equal(await host.call("peek", { path: "/project/a.ts" }), undefined);
   assert.equal(await host.call("peek", { path: "/project/a.ts" }), undefined);
@@ -55,7 +55,7 @@ test("the answer covers one call only, so a later identical call asks again", as
 });
 
 test("a no answer covers one call only, so a later identical call asks again", async () => {
-  const host = startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: false });
+  const host = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: false });
 
   assert.equal((await host.call("peek", { path: "/project/a.ts" }))?.block, true);
   assert.equal((await host.call("peek", { path: "/project/a.ts" }))?.block, true);
@@ -64,8 +64,8 @@ test("a no answer covers one call only, so a later identical call asks again", a
 });
 
 test("a matched ask rule with no UI takes the default decision and opens no dialog", async () => {
-  const denied = startExtension({ settings: askThenBroaderAllow("deny"), hasUI: false });
-  const allowed = startExtension({ settings: askThenBroaderAllow("allow"), hasUI: false });
+  const denied = await startExtension({ settings: askThenBroaderAllow("deny"), hasUI: false });
+  const allowed = await startExtension({ settings: askThenBroaderAllow("allow"), hasUI: false });
 
   assert.equal((await denied.call("peek", { path: "/project/.env" }))?.block, true);
   assert.equal(await allowed.call("peek", { path: "/project/.env" }), undefined);
@@ -74,7 +74,7 @@ test("a matched ask rule with no UI takes the default decision and opens no dial
 });
 
 test("a broader allow rule after the ask rule never runs with no UI", async () => {
-  const host = startExtension({ settings: askThenBroaderAllow("deny"), hasUI: false });
+  const host = await startExtension({ settings: askThenBroaderAllow("deny"), hasUI: false });
 
   // The allow rule matches this call, and the ask rule stops the walk before
   // it. So the default decision of deny stands.
@@ -88,7 +88,7 @@ test("a broader allow rule after the ask rule never runs with no UI", async () =
 });
 
 test("a default decision of ask with no UI resolves to deny", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "defaultDecision": "ask"
@@ -103,7 +103,7 @@ test("a default decision of ask with no UI resolves to deny", async () => {
 });
 
 test("a notification reaches the human on ask", async () => {
-  const host = startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: true });
+  const host = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: true });
 
   await host.call("peek", { path: "/project/a.ts" });
 
@@ -112,7 +112,7 @@ test("a notification reaches the human on ask", async () => {
 });
 
 test("a notification reaches the human on an ask that no dialog can answer", async () => {
-  const host = startExtension({ settings: ASKS_EVERY_CALL, hasUI: false });
+  const host = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: false });
 
   await host.call("peek", { path: "/project/a.ts" });
 
@@ -129,8 +129,8 @@ test("no notification reaches the human on allow and none on deny", async () => 
       "deny": [{ "tool": "peek", "pattern": "**/.env" }]
     }
   }`;
-  const withUI = startExtension({ settings, hasUI: true, answer: true });
-  const headless = startExtension({ settings, hasUI: false });
+  const withUI = await startExtension({ settings, hasUI: true, answer: true });
+  const headless = await startExtension({ settings, hasUI: false });
 
   for (const host of [withUI, headless]) {
     assert.equal(await host.call("peek", { path: "/project/a.ts" }), undefined);

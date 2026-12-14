@@ -12,7 +12,7 @@ function denyPath(pattern: string): string {
 }
 
 test("a deny on a project pattern catches every spelling of one file", async () => {
-  const host = startExtension({ settings: denyPath("**/.env") });
+  const host = await startExtension({ settings: denyPath("**/.env") });
 
   for (const path of [".env", "./.env", "src/../.env", `${host.cwd}/.env`]) {
     assert.deepEqual(await host.call("read", { path }), { block: true, reason: "denied" }, path);
@@ -20,7 +20,7 @@ test("a deny on a project pattern catches every spelling of one file", async () 
 });
 
 test("the six built-in path tools are in scope with no tools section", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     settings: `{ "rules": { "deny": [{ "tool": ".*", "message": "off" }] } }`,
   });
 
@@ -33,7 +33,7 @@ test("the six built-in path tools are in scope with no tools section", async () 
 });
 
 test("a leading tilde in a pattern and in a value means the home directory", async () => {
-  const host = startExtension({ settings: denyPath("~/.ssh/**") });
+  const host = await startExtension({ settings: denyPath("~/.ssh/**") });
 
   for (const path of ["~/.ssh/id_rsa", join(homedir(), ".ssh/id_rsa")]) {
     assert.deepEqual(await host.call("read", { path }), { block: true, reason: "denied" }, path);
@@ -41,7 +41,7 @@ test("a leading tilde in a pattern and in a value means the home directory", asy
 });
 
 test("a deny on the project catches a dotfile and a dot directory", async () => {
-  const host = startExtension({ settings: denyPath("**") });
+  const host = await startExtension({ settings: denyPath("**") });
 
   for (const path of [".env", ".ssh/id_rsa", ".git/config"]) {
     assert.deepEqual(await host.call("read", { path }), { block: true, reason: "denied" }, path);
@@ -49,20 +49,20 @@ test("a deny on the project catches a dotfile and a dot directory", async () => 
 });
 
 test("a slash stays a separator, so a star covers one segment only", async () => {
-  const host = startExtension({ settings: denyPath("*"), hasUI: true, answer: true });
+  const host = await startExtension({ settings: denyPath("*"), hasUI: true, answer: true });
 
   assert.deepEqual(await host.call("read", { path: "a.ts" }), { block: true, reason: "denied" });
   assert.equal(await host.call("read", { path: "src/a.ts" }), undefined);
 });
 
 test("a path rule reads no filesystem and walks no symlink", async () => {
-  const outside = startExtension({
+  const outside = await startExtension({
     settings: `{
       "defaultDecision": "allow",
       "rules": { "deny": [{ "tool": "read", "pattern": "/etc/**", "message": "denied" }] }
     }`,
   });
-  const inside = startExtension({ settings: denyPath("**") });
+  const inside = await startExtension({ settings: denyPath("**") });
   symlinkSync("/etc", join(outside.cwd, "link"));
   symlinkSync("/etc", join(inside.cwd, "link"));
 
@@ -81,7 +81,7 @@ test("a path rule reads no filesystem and walks no symlink", async () => {
 });
 
 test("a powershell call has no entry, so it takes the default decision", async () => {
-  const host = startExtension({
+  const host = await startExtension({
     hasUI: true,
     answer: false,
     settings: `{ "rules": { "allow": [{ "tool": ".*" }] } }`,
