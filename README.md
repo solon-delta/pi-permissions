@@ -25,10 +25,10 @@ The bash grammar is a vendored WASM file in the folder, so the install downloads
 
 ## Documentation
 
-- [settings](/docs/settings.md)
-- [operators](/docs/operators.md)
-- [logs](/docs/logs.md)
-- [errors](/docs/errors.md)
+- [Settings](/docs/settings.md)
+- [Operators](/docs/operators.md)
+- [Logs](/docs/logs.md)
+- [Errors](/docs/errors.md)
 
 ## Ceilings
 
