@@ -49,15 +49,3 @@ A rule you trust beyond its ceiling protects nothing.
 - A file written for a later schema version blocks every call.
   So read the release note of a schema change.
 - `$IFS` indirection is stopped by the literal-name deny alone.
-
-## Upgrade paths
-
-These parts are out of scope today.
-The list holds the order they would arrive in.
-
-1. An operand-aware command operator.
-2. An `except` key on a deny rule.
-3. An `args` list in a tool entry.
-4. A `regex` operator.
-5. A PowerShell operator with its own grammar.
-6. A JSONC dependency, for a human note inside the file.
