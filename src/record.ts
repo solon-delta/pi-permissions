@@ -1,4 +1,4 @@
-import type { DecisionWalk } from "./decide.ts";
+import type { DecisionWalk } from "./policy.ts";
 import { type Rule, SettingsError } from "./settings.ts";
 
 /** The two entry types the permission system writes into the session record. */

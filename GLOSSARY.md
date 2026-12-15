@@ -11,7 +11,8 @@ _Avoid_: gate, guard, checker, the extension
 
 **Policy**:
 Every rule of one session, together with the default decision the human set.
-The human owns it, and the permission system reads it once per session and decides every call against it.
+The human owns it, and the permission system reads it once per session.
+The policy itself answers every tool call of that session with a decision walk.
 _Avoid_: settings, config, ruleset, the file
 
 **Rule**:
