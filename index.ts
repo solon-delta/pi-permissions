@@ -5,7 +5,6 @@ import {
   type ExtensionContext,
   getAgentDir,
 } from "@earendil-works/pi-coding-agent";
-import { decide, type DecisionWalk } from "./src/decide.ts";
 import {
   type Appender,
   causeOf,
@@ -17,7 +16,7 @@ import {
   recordError,
   type RecordEntry,
 } from "./src/record.ts";
-import { type Policy, policyOf } from "./src/policy.ts";
+import { type DecisionWalk, type Policy, policyOf } from "./src/policy.ts";
 import {
   type Decision,
   loadProjectSettings,
@@ -175,7 +174,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("tool_call", async (event, ctx) => {
     try {
       const policy = load(ctx);
-      const walk = await decide(policy, event.toolName, event.input);
+      const walk = await policy.decide(event.toolName, event.input);
 
       if (walk.missingArgument !== undefined && !warnedTools.has(event.toolName)) {
         warnedTools.add(event.toolName);
