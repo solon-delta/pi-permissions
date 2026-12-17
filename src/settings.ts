@@ -20,7 +20,12 @@ const Verbosity = Type.Union([
 const ToolEntry = Type.Object(
   {
     arg: Type.String(),
-    operator: Type.Union([Type.Literal("command"), Type.Literal("path"), Type.Literal("glob")]),
+    operator: Type.Union([
+      Type.Literal("command"),
+      Type.Literal("path"),
+      Type.Literal("file_tree"),
+      Type.Literal("glob"),
+    ]),
   },
   { additionalProperties: false },
 );
@@ -111,7 +116,7 @@ export function loadSettings(path: string): Settings {
   return parsed;
 }
 
-/** The six tools the path operator checks. */
+/** The six tools whose checked argument names a file or a tree of files. */
 const PATH_TOOL_NAMES = ["read", "edit", "write", "grep", "find", "ls"] as const;
 
 /** The two of them that write a file, so no shipped allow rule names either. */

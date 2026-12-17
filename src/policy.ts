@@ -1,3 +1,4 @@
+import { relative, sep } from "node:path";
 import type { ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import picomatch from "picomatch";
 import { Type } from "typebox";
@@ -30,6 +31,13 @@ interface CompiledRule {
    * permission system does not make today.
    */
   matches?: (value: string) => boolean;
+  /**
+   * Whether a call path contains the files the pattern names. Only a
+   * `file_tree` rule carries this test, because only such a call reads every
+   * file under its path. The deny group and the ask group read it, and the
+   * allow group does not.
+   */
+  contains?: (value: string) => boolean;
 }
 
 /** One tool in scope, with every rule that covers it, by decision group. */
@@ -102,15 +110,17 @@ type GroupMatch = Pick<DecisionWalk, "rule" | "ruleSource" | "matchedOn">;
 /**
  * The deny group and the ask group match when any value matches one rule. The
  * first such rule wins, so its message names the cause. An open rule tests no
- * value, so the walk already answered for it and this pass skips it.
+ * value, so the walk already answered for it and this pass skips it. A
+ * `file_tree` rule matches a second way, which is a call path that contains the
+ * files its pattern names.
  */
 function matchAnyValue(
   group: readonly CompiledRule[],
   values: readonly string[],
 ): GroupMatch | undefined {
-  for (const { rule, source, matches } of group) {
+  for (const { rule, source, matches, contains } of group) {
     if (matches === undefined) continue;
-    const matchedOn = values.find((value) => matches(value));
+    const matchedOn = values.find((value) => matches(value) || contains?.(value) === true);
     if (matchedOn !== undefined) return { rule, ruleSource: source, matchedOn };
   }
   return undefined;
@@ -140,16 +150,20 @@ function matchEveryValue(
  * call, so `./.env` and `src/../.env` reach one rule. It normalizes with no
  * disk access, so no symlink is walked. A command value decomposes into one
  * snippet per command and per redirect.
+ *
+ * A `file_tree` call that names no path searches the working directory, so the
+ * working directory is the value there. A call that holds no string under the
+ * argument yields no value, because no path was named.
  */
-async function valuesOf(
-  entry: ToolEntry,
-  argument: string | undefined,
-  cwd: string,
-): Promise<string[]> {
-  if (argument === undefined) return [];
-  if (entry.operator === "path") return [normalizePath(argument, cwd)];
-  if (entry.operator === "command") return snippetsOf(argument);
-  return [argument];
+async function valuesOf(entry: ToolEntry, argument: Argument, cwd: string): Promise<string[]> {
+  if (entry.operator === "file_tree" && argument.missing) return [cwd];
+  const value = argument.value;
+  if (value === undefined) return [];
+  if (entry.operator === "path" || entry.operator === "file_tree") {
+    return [normalizePath(value, cwd)];
+  }
+  if (entry.operator === "command") return snippetsOf(value);
+  return [value];
 }
 
 /**
@@ -178,7 +192,8 @@ function compile(
   // relative pattern means "inside the project". A command carries the path as
   // the author typed it, and a glob matches a value verbatim, so neither one
   // normalizes.
-  const resolved = operator === "path" ? normalizePath(rule.pattern, cwd) : rule.pattern;
+  const isPath = operator === "path" || operator === "file_tree";
+  const resolved = isPath ? normalizePath(rule.pattern, cwd) : rule.pattern;
 
   // The standard glob skips a segment that starts with a dot, so `dot` is on
   // and a deny on the project catches `.env`. The `bash` option demotes the
@@ -188,7 +203,27 @@ function compile(
 
   // picomatch takes a second argument that switches its return to an object,
   // and an array method would pass the index there. So one argument only.
-  return { rule, source, matches: (value) => matcher(value) };
+  const compiled: CompiledRule = { rule, source, matches: (value) => matcher(value) };
+  if (operator !== "file_tree") return compiled;
+
+  // A tree call reads every file under one path, so a deny and an ask also have
+  // to catch a call on a directory above those files. The literal base of the
+  // pattern is the topmost path the pattern names, and `picomatch.scan` returns
+  // it.
+  const base = normalizePath(picomatch.scan(rule.pattern).base, cwd);
+
+  // A pattern whose base is the working directory names files inside the
+  // project, and a search of the project is the normal case. So such a pattern
+  // keeps the single test, and the shipped deny on `**/.env*` denies no search
+  // of the project root.
+  if (base === cwd) return compiled;
+  return { ...compiled, contains: (value) => holds(value, base) };
+}
+
+/** Whether the directory `value` holds the path `base`, read lexically. */
+function holds(value: string, base: string): boolean {
+  const steps = relative(value, base).split(sep);
+  return steps[0] !== "..";
 }
 
 /**
@@ -249,11 +284,15 @@ export function policyOf(user: Settings, project: Settings, cwd: string): Policy
       // decision walk carries the name onward.
       const argument = stringArgument(input, entry.arg);
       const missing: Pick<DecisionWalk, "missingArgument"> = {};
-      if (argument.missing) missing.missingArgument = entry.arg;
+      // A `file_tree` call that names no path searches the working directory,
+      // which is what the host does, so the human has no tool entry to correct.
+      if (argument.missing && entry.operator !== "file_tree") {
+        missing.missingArgument = entry.arg;
+      }
 
       let values: string[];
       try {
-        values = await valuesOf(entry, argument.value, cwd);
+        values = await valuesOf(entry, argument, cwd);
       } catch (error) {
         // A built-in deny runs before any rule, so no rule and no setting
         // switches it off. It is a refusal, not a fault, so the loop keeps

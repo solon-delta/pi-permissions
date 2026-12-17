@@ -64,11 +64,11 @@ It holds two keys, and both are required.
 
 Seven tool entries live in code, so no file can take one out of scope.
 
-| Tool                            | `arg`     | `operator` |
-| ------------------------------- | --------- | ---------- |
-| `bash`                          | `command` | `command`  |
-| `read`, `edit`, `write`         | `path`    | `path`     |
-| `grep`, `find`, `ls`            | `path`    | `path`     |
+| Tool                    | `arg`     | `operator`  |
+| ----------------------- | --------- | ----------- |
+| `bash`                  | `command` | `command`   |
+| `read`, `edit`, `write` | `path`    | `path`      |
+| `grep`, `find`, `ls`    | `path`    | `file_tree` |
 
 The `tools` section adds a custom tool only.
 A key that names one of the seven built-in tools is a load error.
@@ -82,6 +82,7 @@ A tool with no entry takes the default decision.
 A call that supplies no string under `arg` yields no value, so every rule with a pattern misses it.
 
 A call that names no `arg` key at all warns once per tool per session, because only you can correct the tool entry.
+A `file_tree` call is the one exception, because such a call searches the working directory and your entry is right.
 A call that holds a number or an array there warns not, because the value is no missing argument.
 
 ## A rule
@@ -166,8 +167,9 @@ A value that is not a string matches no operator.
 The file reads as follows.
 
 - The `fetch` entry puts a custom tool in scope, and the `glob` operator matches its `url` argument as plain text.
-- The first deny rule covers the six path tools.
+- The first deny rule covers the six file tools.
   It matches `~/.ssh/authorized_keys` through the normalized pattern.
+  It also denies `grep` at `~`, because `grep` carries the `file_tree` operator.
 - The ask rule asks about every `https` URL of the `fetch` tool.
 - The first allow rule carries no pattern, so those three tools run with no question.
 - The command `npm test > build/log` yields two snippets, which are `npm test` and `> build/log`.

@@ -31,7 +31,7 @@ It names the call argument to check, and it names the operator that checks the a
 _Avoid_: tool definition, tool config, registration
 
 **Operator**:
-The kind of match a tool entry asks for, which is command, path, or glob.
+The kind of match a tool entry asks for, which is command, path, file_tree, or glob.
 A shell symbol such as `&&` is a shell operator, which is a different thing.
 _Avoid_: matcher, comparator, test, mode
 
