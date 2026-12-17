@@ -1,10 +1,9 @@
-import { relative, sep } from "node:path";
 import type { ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import picomatch from "picomatch";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
 import { CommandError, snippetsOf } from "./commands.ts";
-import { normalizePath } from "./paths.ts";
+import { containsPath, normalizePath } from "./paths.ts";
 import {
   type Decision,
   DECISION_GROUPS,
@@ -159,11 +158,14 @@ async function valuesOf(entry: ToolEntry, argument: Argument, cwd: string): Prom
   if (entry.operator === "file_tree" && argument.missing) return [cwd];
   const value = argument.value;
   if (value === undefined) return [];
-  if (entry.operator === "path" || entry.operator === "file_tree") {
-    return [normalizePath(value, cwd)];
-  }
+  if (namesAPath(entry.operator)) return [normalizePath(value, cwd)];
   if (entry.operator === "command") return snippetsOf(value);
   return [value];
+}
+
+/** Whether the operator reads its value as a path, so both sides normalize. */
+function namesAPath(operator: ToolEntry["operator"]): boolean {
+  return operator === "path" || operator === "file_tree";
 }
 
 /**
@@ -192,8 +194,7 @@ function compile(
   // relative pattern means "inside the project". A command carries the path as
   // the author typed it, and a glob matches a value verbatim, so neither one
   // normalizes.
-  const isPath = operator === "path" || operator === "file_tree";
-  const resolved = isPath ? normalizePath(rule.pattern, cwd) : rule.pattern;
+  const resolved = namesAPath(operator) ? normalizePath(rule.pattern, cwd) : rule.pattern;
 
   // The standard glob skips a segment that starts with a dot, so `dot` is on
   // and a deny on the project catches `.env`. The `bash` option demotes the
@@ -210,20 +211,17 @@ function compile(
   // to catch a call on a directory above those files. The literal base of the
   // pattern is the topmost path the pattern names, and `picomatch.scan` returns
   // it.
+  // A brace stops that base, so `~/.{ssh,aws}/**` carries the home directory
+  // here. A directory above `~/.ssh` sits above `~` too, so the containment
+  // match still covers every call the brace names.
   const base = normalizePath(picomatch.scan(rule.pattern).base, cwd);
 
   // A pattern whose base is the working directory names files inside the
   // project, and a search of the project is the normal case. So such a pattern
-  // keeps the single test, and the shipped deny on `**/.env*` denies no search
-  // of the project root.
+  // keeps the pattern match alone, and the shipped deny on `**/.env*` denies no
+  // search of the project root.
   if (base === cwd) return compiled;
-  return { ...compiled, contains: (value) => holds(value, base) };
-}
-
-/** Whether the directory `value` holds the path `base`, read lexically. */
-function holds(value: string, base: string): boolean {
-  const steps = relative(value, base).split(sep);
-  return steps[0] !== "..";
+  return { ...compiled, contains: (value) => containsPath(value, base) };
 }
 
 /**

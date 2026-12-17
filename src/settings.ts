@@ -117,17 +117,17 @@ export function loadSettings(path: string): Settings {
 }
 
 /** The six tools whose checked argument names a file or a tree of files. */
-const PATH_TOOL_NAMES = ["read", "edit", "write", "grep", "find", "ls"] as const;
+const FILE_TOOL_NAMES = ["read", "edit", "write", "grep", "find", "ls"] as const;
 
 /** The two of them that write a file, so no shipped allow rule names either. */
-const WRITING_PATH_TOOLS: readonly string[] = ["edit", "write"];
+const WRITING_FILE_TOOLS: readonly string[] = ["edit", "write"];
 
 /** The six tools as one regex for a rule. */
-const PATH_TOOLS = PATH_TOOL_NAMES.join("|");
+const FILE_TOOLS = FILE_TOOL_NAMES.join("|");
 
 /** The four read-only tools, derived so the two lists cannot drift apart. */
-const READING_PATH_TOOLS = PATH_TOOL_NAMES.filter(
-  (name) => !WRITING_PATH_TOOLS.includes(name),
+const READING_FILE_TOOLS = FILE_TOOL_NAMES.filter(
+  (name) => !WRITING_FILE_TOOLS.includes(name),
 ).join("|");
 
 const CREDENTIAL_PATH = "a credential path is out of scope";
@@ -162,16 +162,16 @@ export const SHIPPED_SETTINGS: Settings = {
   tools: {},
   rules: {
     deny: [
-      { tool: PATH_TOOLS, pattern: `~/.${SECRET_DIRS}`, message: CREDENTIAL_PATH },
-      { tool: PATH_TOOLS, pattern: `~/.${SECRET_DIRS}/**`, message: CREDENTIAL_PATH },
-      { tool: PATH_TOOLS, pattern: "~/.config/{gh,gcloud}/**", message: CREDENTIAL_PATH },
+      { tool: FILE_TOOLS, pattern: `~/.${SECRET_DIRS}`, message: CREDENTIAL_PATH },
+      { tool: FILE_TOOLS, pattern: `~/.${SECRET_DIRS}/**`, message: CREDENTIAL_PATH },
+      { tool: FILE_TOOLS, pattern: "~/.config/{gh,gcloud}/**", message: CREDENTIAL_PATH },
       {
-        tool: PATH_TOOLS,
+        tool: FILE_TOOLS,
         pattern: "~/.{netrc,npmrc,pypirc,git-credentials}",
         message: CREDENTIAL_PATH,
       },
-      { tool: PATH_TOOLS, pattern: "**/.env*", message: CREDENTIAL_PATH },
-      { tool: PATH_TOOLS, pattern: "**/*.{pem,key,p12,pfx}", message: CREDENTIAL_PATH },
+      { tool: FILE_TOOLS, pattern: "**/.env*", message: CREDENTIAL_PATH },
+      { tool: FILE_TOOLS, pattern: "**/*.{pem,key,p12,pfx}", message: CREDENTIAL_PATH },
 
       // A command carries the path as the author typed it, and no operator
       // normalizes that text. So a bash rule matches the spelling instead.
@@ -194,7 +194,7 @@ export const SHIPPED_SETTINGS: Settings = {
     allow: [
       // These four tools read a path, and none of them writes a file or runs a
       // program. Every deny rule above still beats this rule.
-      { tool: READING_PATH_TOOLS },
+      { tool: READING_FILE_TOOLS },
       { tool: "bash", pattern: `git ${GIT_READS}*` },
     ],
   },
