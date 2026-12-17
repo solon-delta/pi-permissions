@@ -12,8 +12,9 @@ A later run reads what you left there.
 So a rule you delete stays deleted, and no key is back-filled.
 The permission system never writes the project file, because that path sits inside your repository.
 
-The shipped user file allows the four read-only tools and read-only git.
-It denies credential paths, privilege escalation, and a git call that writes a file.
+The shipped user file allows the four read-only tools and local git.
+It denies credential paths, privilege escalation, and a push that rewrites or removes a remote ref.
+A plain push asks, and so does a local call that drops uncommitted work, which is `clean`, `reset`, and `restore`.
 Its `defaultDecision` is `ask`, and its `verbosity` is `normal`.
 
 ## Global and Local Settings

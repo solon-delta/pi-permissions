@@ -133,23 +133,44 @@ const READING_FILE_TOOLS = FILE_TOOL_NAMES.filter(
 const CREDENTIAL_PATH = "a credential path is out of scope";
 const CREDENTIAL_TEXT = "a credential path is out of scope for a shell command";
 const ESCALATION = "privilege escalation is out of scope";
-const GIT_WRITE = "a git call that writes a file is out of scope";
+const GIT_PUSH = "a git push that rewrites or removes a remote ref is out of scope";
+const GIT_EXEC = "a git call that runs a program of its own is out of scope";
 
 /** The directories that hold a key or a token of the human. */
 const SECRET_DIRS = "{ssh,aws,gnupg,kube,docker}";
 
-/** The git subcommands that overwrite or remove a file in the project. */
-const GIT_WRITES =
-  "{checkout,restore,reset,clean,rm,mv,stash,apply,am,cherry-pick,revert,merge,rebase,pull}";
+/** The program under both spellings, bare and by its full path. */
+const GIT = "{git,*/git}";
 
-/** The git subcommands that only read, which the shipped policy allows. */
-const GIT_READS =
-  "{status,log,diff,show,blame,describe,shortlog,rev-parse,ls-files,ls-tree,cat-file}";
+/**
+ * The `git push` flags that overwrite or remove a ref in the remote repository.
+ * A plain push adds a commit, and the remote keeps every commit it had, so a
+ * plain push matches no rule here and falls through to the default decision.
+ */
+const PUSH_DESTROYS = "{-f,-d,--force*,--delete,--mirror,--prune}";
+
+/**
+ * The git subcommands the shipped policy allows. Each one touches the local
+ * repository alone, which is ordinary development.
+ *
+ * Three local calls stay out of this list, so each one asks. `clean` removes an
+ * untracked file, `reset` drops an uncommitted change, and `restore` overwrites
+ * one. No commit holds that work, so git cannot bring it back.
+ */
+const GIT_LOCAL =
+  "{status,log,diff,show,blame,describe,shortlog,rev-parse,ls-files,ls-tree,cat-file," +
+  "add,commit,branch,switch,checkout,tag,merge,rebase,cherry-pick,revert,stash," +
+  "mv,rm,apply,am,bisect,worktree,reflog,fetch,pull,init}";
 
 /**
  * The policy a fresh install starts from. It allows the four read-only tools
- * and read-only git, and it denies the two cases the permission system exists for,
- * which are a credential path and privilege escalation.
+ * and local git, and it denies the three cases the permission system exists for,
+ * which are a credential path, privilege escalation, and a push that rewrites
+ * the remote repository.
+ *
+ * A local git call is reversible, because the repository keeps the old commit
+ * and the reflog names it. A force push removes a commit from a repository the
+ * human cannot reach, so that call is a deny.
  *
  * No allow rule names an interpreter, and none names `git grep`. An allowed
  * interpreter reopens arbitrary execution, because the permission system never
@@ -188,14 +209,24 @@ export const SHIPPED_SETTINGS: Settings = {
       { tool: "bash", pattern: "*/{sudo,sudoedit,doas,pkexec}*", message: ESCALATION },
       { tool: "bash", pattern: "{su,*/su}", message: ESCALATION },
       { tool: "bash", pattern: "{su,*/su} *", message: ESCALATION },
-      { tool: "bash", pattern: `git ${GIT_WRITES}*`, message: GIT_WRITE },
-      { tool: "bash", pattern: `*/git ${GIT_WRITES}*`, message: GIT_WRITE },
+
+      // A flag reaches the push either first or after the remote, so the two
+      // rules name the two positions. The space before the flag keeps a branch
+      // name such as `my-dev` out of the match.
+      { tool: "bash", pattern: `${GIT} push ${PUSH_DESTROYS}*`, message: GIT_PUSH },
+      { tool: "bash", pattern: `${GIT} push * ${PUSH_DESTROYS}*`, message: GIT_PUSH },
+      // `git push origin :topic` removes the remote branch too.
+      { tool: "bash", pattern: `${GIT} push * :*`, message: GIT_PUSH },
+
+      // These two subcommands carry a flag that runs a program, and the allow
+      // rule below names both subcommands.
+      { tool: "bash", pattern: `${GIT} {rebase,bisect} *{-x,--exec}*`, message: GIT_EXEC },
     ],
     allow: [
       // These four tools read a path, and none of them writes a file or runs a
       // program. Every deny rule above still beats this rule.
       { tool: READING_FILE_TOOLS },
-      { tool: "bash", pattern: `git ${GIT_READS}*` },
+      { tool: "bash", pattern: `${GIT} ${GIT_LOCAL}*` },
     ],
   },
   defaultDecision: "ask",

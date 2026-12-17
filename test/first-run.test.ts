@@ -147,14 +147,37 @@ test("the shipped policy denies privilege escalation", async () => {
   }
 });
 
-test("the shipped policy allows read-only git and denies a git call that writes a file", async () => {
+test("the shipped policy allows local git and denies a push that rewrites the remote", async () => {
   const host = await freshInstall();
 
-  for (const command of ["git status --short", "git log -n 5", "git diff HEAD", "git show"]) {
+  for (const command of [
+    "git status --short",
+    "git log -n 5",
+    "git diff HEAD",
+    "git commit -m fix",
+    "git checkout -b topic",
+    "git rebase master",
+  ]) {
     assert.equal(await decisionOf(host, "bash", { command }), "allow", command);
   }
-  for (const command of ["git checkout .", "git reset --hard", "git clean -fd", "git rm a.ts"]) {
+  for (const command of [
+    "git push --force origin master",
+    "git push origin master --force-with-lease",
+    "git push -f",
+    "git push -d origin topic",
+    "git push origin :topic",
+    "git rebase -x 'rm -rf /' master",
+  ]) {
     assert.match(await decisionOf(host, "bash", { command }), /^deny/, command);
+  }
+  // A plain push asks, and so does a local call that drops uncommitted work.
+  for (const command of [
+    "git push origin my-dev-branch",
+    "git clean -fd",
+    "git reset --hard",
+    "git restore .",
+  ]) {
+    assert.match(await decisionOf(host, "bash", { command }), /^ask/, command);
   }
 });
 
