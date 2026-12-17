@@ -13,7 +13,7 @@ export const BUILTIN_TOOLS: ReadonlyMap<string, ToolEntry> = new Map([
   ["read", { arg: "path", operator: "path" }],
   ["edit", { arg: "path", operator: "path" }],
   ["write", { arg: "path", operator: "path" }],
-  ["grep", { arg: "path", operator: "path" }],
-  ["find", { arg: "path", operator: "path" }],
-  ["ls", { arg: "path", operator: "path" }],
+  ["grep", { arg: "path", operator: "file_tree" }],
+  ["find", { arg: "path", operator: "file_tree" }],
+  ["ls", { arg: "path", operator: "file_tree" }],
 ]);

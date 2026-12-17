@@ -3,7 +3,7 @@
 `picomatch` matches every pattern.
 Two flags are in force.
 
-- `dot` is on for all three operators.
+- `dot` is on for all four operators.
   The standard glob skips a segment that starts with a dot, and a deny on the project must catch `.env`.
 - `bash` is on for the `command` operator only.
   That flag demotes the slash to an ordinary character, which a command line needs.
@@ -24,6 +24,30 @@ Both steps read no disk.
 
 A directory and its contents are two patterns.
 The shipped file writes `~/.{ssh,aws,gnupg,kube,docker}` and `~/.{ssh,aws,gnupg,kube,docker}/**` as two rules for that reason.
+
+## The file_tree operator
+
+The `file_tree` operator is for a tool whose checked argument names a tree the call reads whole.
+The three tools `grep`, `find`, and `ls` read every file under one path.
+The operator does what `path` does, and it adds two things.
+
+- A `deny` rule and an `ask` rule also match when the call path contains the files the pattern names.
+  The contained set comes from the literal base of the pattern, which is the topmost path the pattern names.
+  A brace stops that base, so `~/.{ssh,aws}/**` carries `~` as its base.
+  So a deny on `~/.aws/**` denies a search at `~/.aws` and a search at `~`.
+- A call that names no path is checked against the working directory, because the host searches there.
+  Such a call raises no missing-argument warning, because you have no tool entry to correct.
+
+Two limits keep the operator usable.
+
+- The containment test is skipped when the pattern base is the working directory.
+  Such a pattern names files inside the project, and a search of the project is the normal case.
+  Without the limit, the shipped deny on `**/.env*` would deny every search at the project root.
+- The `allow` group keeps the single test, which is the pattern alone.
+  So an allow on `src/**` allows a search of `src`, and it allows no search of the project root.
+
+A call that holds no string under the argument still yields no value.
+So every rule with a pattern misses it, and the working directory is no stand-in there.
 
 ## The command operator
 

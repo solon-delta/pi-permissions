@@ -36,7 +36,9 @@ A ceiling is a case the permission system does not cover.
 A rule you trust beyond its ceiling protects nothing.
 
 - A glob inside a command misses a text deny, because the shell expands that glob after the permission system runs.
-- A bulk read misses a credential deny, because such a call names no credential path.
+- A search tool reaches a denied file through a pattern whose base is the project.
+  `grep`, `find`, and `ls` carry the `file_tree` operator, and that operator skips its containment test for such a pattern.
+  So the shipped deny on `**/.env*` denies no search at the project root, and that search reads `.env`.
 - A path deny never protects a file from bash.
   Keep a shell away from a file with a narrow allow list, not with a deny list.
 - A symlink inside the project defeats a path deny.
