@@ -23,6 +23,31 @@ The install brings `picomatch`, `web-tree-sitter`, and `typebox`.
 All three are runtime dependencies, because the pi installer omits the development set.
 The bash grammar is a vendored WASM file in the folder, so the install downloads no grammar.
 
+## The ask in RPC mode
+
+An agent that runs pi in RPC mode gets the ask on the wire.
+The permission system sends the same ask it sends in process, so the title and the wording never change with the client.
+pi carries it as an `extension_ui_request` record of method `confirm` on stdout, and it waits for an `extension_ui_response` with the matching id on stdin.
+See [pi's RPC extension UI docs](https://github.com/earendil-works/pi-mono/blob/main/packages/coding-agent/docs/rpc.md#extension-ui-protocol) for the protocol itself.
+
+```json
+{"type":"extension_ui_request","id":"ui-1","method":"confirm","title":"Permission","message":"Allow the read call on /project/.env?"}
+{"type":"extension_ui_response","id":"ui-1","confirmed":true}
+```
+
+- `confirmed: true` runs the call.
+- `confirmed: false` blocks it.
+- `cancelled: true` blocks it, so a dismissed dialog is a deny.
+
+Every ask sends two records, because the human hears of the ask before the dialog opens.
+The first is an `extension_ui_request` of method `notify`, which expects no answer.
+The second is the `confirm` record above.
+So a client answers the record of method `confirm` and shows the other one.
+
+A client that never answers hangs the tool call.
+That is the same wait an unanswered dialog gives in process, and it is intended.
+The permission system sets no timeout, because a timeout would answer for the absent human.
+
 ## Documentation
 
 - [Settings](/docs/settings.md)
