@@ -1,10 +1,12 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
+import { ENV_READ_PATH, FAUX_MODEL, FAUX_PROVIDER } from "./fixtures/faux-provider.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..");
@@ -19,10 +21,13 @@ const PI_CLI = join(
 const PERMISSIONS_EXTENSION = join(repoRoot, "index.ts");
 const FAUX_PROVIDER_EXTENSION = join(here, "fixtures", "faux-provider.ts");
 
+const ENV_AGENT_DIR = "PI_CODING_AGENT_DIR";
 const SETTINGS_FILE_NAME = "pi-permissions.json";
 const READ_FILE_NAME = "secret.txt";
 /** How long one record may take. A test fails here instead of hanging forever. */
 const RECORD_TIMEOUT_MS = 60_000;
+/** How often the wait for one record reads the records that arrived. */
+const POLL_MS = 10;
 
 /**
  * What every record on pi's stdout carries. The host parses one line into this
@@ -44,8 +49,8 @@ const ConfirmRequest = Type.Object({
 });
 export type ConfirmRequest = Static<typeof ConfirmRequest>;
 
-/** What one tool call ended with, as pi writes it on stdout. */
-const ToolCallOutcome = Type.Object({
+/** One tool call that ended, as pi writes it on stdout. */
+const ToolCallEnd = Type.Object({
   type: Type.Literal("tool_execution_end"),
   toolName: Type.String(),
   isError: Type.Boolean(),
@@ -53,7 +58,7 @@ const ToolCallOutcome = Type.Object({
     content: Type.Array(Type.Object({ type: Type.String(), text: Type.Optional(Type.String()) })),
   }),
 });
-export type ToolCallOutcome = Static<typeof ToolCallOutcome>;
+export type ToolCallEnd = Static<typeof ToolCallEnd>;
 
 /** The three answers a client may send to a confirm request. */
 export type ConfirmAnswer = { confirmed: boolean } | { cancelled: true };
@@ -70,27 +75,9 @@ export interface RpcAgent {
   /** The next ask the permission system sent. */
   nextConfirm(): Promise<ConfirmRequest>;
   /** The next tool call that ended. */
-  nextOutcome(): Promise<ToolCallOutcome>;
+  nextToolCallEnd(): Promise<ToolCallEnd>;
+  /** Kill pi and drop both temporary directories. */
   stop(): void;
-}
-
-/**
- * The strict JSONL split pi's protocol asks for. `node:readline` also splits on
- * U+2028 and U+2029, which are valid inside a JSON string, so it is unfit here.
- */
-function* linesOf(text: string): Generator<string> {
-  for (const line of text.split("\n")) {
-    const record = line.endsWith("\r") ? line.slice(0, -1) : line;
-    if (record !== "") yield record;
-  }
-}
-
-/** One caller waiting on a record of one shape. */
-interface Waiter {
-  /** Settle the caller with this record, when the record has their shape. */
-  take(record: PiRecord): boolean;
-  /** Settle the caller with a failure, because no record will come. */
-  fail(error: Error): void;
 }
 
 /**
@@ -126,25 +113,20 @@ export function startRpcAgent(settings: string): RpcAgent {
       "--extension",
       FAUX_PROVIDER_EXTENSION,
       "--model",
-      "faux/faux-1",
+      `${FAUX_PROVIDER}/${FAUX_MODEL}`,
     ],
     {
       cwd,
       stdio: ["pipe", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        PI_CODING_AGENT_DIR: agentDir,
-        PI_PERMISSIONS_TEST_READ_PATH: readPath,
-      },
+      env: { ...process.env, [ENV_AGENT_DIR]: agentDir, [ENV_READ_PATH]: readPath },
     },
   );
 
   /** Every record no caller has read yet, in arrival order. */
   const unread: PiRecord[] = [];
-  /** Every caller waiting on a record, in call order. */
-  const waiting: Waiter[] = [];
   let stderr = "";
   let partial = "";
+  let exit: Error | undefined;
 
   child.stderr.on("data", (chunk: Buffer) => {
     stderr += chunk.toString();
@@ -156,64 +138,45 @@ export function startRpcAgent(settings: string): RpcAgent {
     if (lastBreak === -1) return;
     const whole = partial.slice(0, lastBreak);
     partial = partial.slice(lastBreak + 1);
-    for (const line of linesOf(whole)) {
+    // pi's protocol is strict JSONL, so `\n` alone ends a record and a client
+    // strips any trailing `\r`. `node:readline` also splits on U+2028 and
+    // U+2029, which are valid inside a JSON string, so it is unfit here.
+    for (const line of whole.split("\n")) {
       let parsed: unknown;
       try {
-        parsed = JSON.parse(line);
+        parsed = JSON.parse(line.endsWith("\r") ? line.slice(0, -1) : line);
       } catch {
         // pi writes JSONL alone, so an unparsed line is a fault of this host.
         // Dropping it lets the awaited record decide the test.
         continue;
       }
-      if (!Check(PiRecord, parsed)) continue;
-      const record: PiRecord = parsed;
-      const caller = waiting.findIndex((waiter) => waiter.take(record));
-      if (caller === -1) unread.push(record);
-      else waiting.splice(caller, 1);
+      if (Check(PiRecord, parsed)) unread.push(parsed);
     }
   });
 
-  let exit: Error | undefined;
   child.on("exit", (code) => {
     exit = new Error(`pi exited with code ${code} before the awaited record. Stderr:\n${stderr}`);
-    for (const waiter of waiting.splice(0)) waiter.fail(exit);
   });
 
   /**
-   * The next unread record of one shape. A record no caller asks for waits in
-   * turn, because pi writes many records per prompt.
+   * The next unread record of one shape. A record no caller asks for stays in
+   * the backlog, because pi writes many records per prompt.
    */
-  function next<T extends typeof ConfirmRequest | typeof ToolCallOutcome>(
+  async function next<T extends typeof ConfirmRequest | typeof ToolCallEnd>(
     schema: T,
     name: string,
   ): Promise<Static<T>> {
-    return new Promise<Static<T>>((resolve, reject) => {
+    const deadline = Date.now() + RECORD_TIMEOUT_MS;
+    while (Date.now() < deadline) {
       const ready = unread.find((record): record is PiRecord & Static<T> => Check(schema, record));
       if (ready !== undefined) {
         unread.splice(unread.indexOf(ready), 1);
-        resolve(ready);
-        return;
+        return ready;
       }
-      if (exit !== undefined) {
-        reject(exit);
-        return;
-      }
-      const timer = setTimeout(() => {
-        reject(new Error(`no ${name} record in ${RECORD_TIMEOUT_MS}ms. Stderr:\n${stderr}`));
-      }, RECORD_TIMEOUT_MS);
-      waiting.push({
-        take: (record) => {
-          if (!Check(schema, record)) return false;
-          clearTimeout(timer);
-          resolve(record);
-          return true;
-        },
-        fail: (error) => {
-          clearTimeout(timer);
-          reject(error);
-        },
-      });
-    });
+      if (exit !== undefined) throw exit;
+      await sleep(POLL_MS);
+    }
+    throw new Error(`no ${name} record in ${RECORD_TIMEOUT_MS}ms. Stderr:\n${stderr}`);
   }
 
   function send(command: string): void {
@@ -226,9 +189,10 @@ export function startRpcAgent(settings: string): RpcAgent {
     prompt: (message) => send(JSON.stringify({ type: "prompt", message })),
     answer: (id, answer) => send(JSON.stringify({ type: "extension_ui_response", id, ...answer })),
     nextConfirm: () => next(ConfirmRequest, "confirm request"),
-    nextOutcome: () => next(ToolCallOutcome, "tool call outcome"),
+    nextToolCallEnd: () => next(ToolCallEnd, "tool call end"),
     stop: () => {
       child.kill("SIGTERM");
+      for (const directory of [agentDir, cwd]) rmSync(directory, { recursive: true, force: true });
     },
   };
 }
