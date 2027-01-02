@@ -48,7 +48,7 @@ test("a refused answer blocks the tool call", async (t) => {
 
   assert.equal(end.toolName, "read");
   assert.equal(end.isError, true);
-  assert.match(textOf(end), /pi-permissions denied read/);
+  assert.match(textOf(end), /Permission System: the human denied this call in the dialog/);
 });
 
 test("a cancelled answer blocks the tool call", async (t) => {
@@ -62,5 +62,5 @@ test("a cancelled answer blocks the tool call", async (t) => {
 
   assert.equal(end.toolName, "read");
   assert.equal(end.isError, true);
-  assert.match(textOf(end), /pi-permissions denied read/);
+  assert.match(textOf(end), /Permission System: the human denied this call in the dialog/);
 });

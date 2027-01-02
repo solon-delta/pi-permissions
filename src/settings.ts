@@ -11,11 +11,8 @@ export const DECISION_GROUPS = ["deny", "ask", "allow"] as const;
 
 const DecisionWord = Type.Union([Type.Literal("allow"), Type.Literal("deny"), Type.Literal("ask")]);
 
-const Verbosity = Type.Union([
-  Type.Literal("quiet"),
-  Type.Literal("normal"),
-  Type.Literal("verbose"),
-]);
+/** The root of a file as loose keys, so one known key can be dropped. */
+const LooseFile = Type.Record(Type.String(), Type.Unknown());
 
 const ToolEntry = Type.Object(
   {
@@ -53,13 +50,11 @@ const SettingsFile = Type.Object(
     tools: Type.Optional(Type.Record(Type.String(), ToolEntry)),
     rules: Type.Optional(Rules),
     defaultDecision: Type.Optional(DecisionWord),
-    verbosity: Type.Optional(Verbosity),
   },
   { additionalProperties: false },
 );
 
 export type Decision = Static<typeof DecisionWord>;
-export type Verbosity = Static<typeof Verbosity>;
 export type ToolEntry = Static<typeof ToolEntry>;
 export type Rule = Static<typeof RuleEntry>;
 export type Settings = Static<typeof SettingsFile>;
@@ -80,11 +75,6 @@ function defaultDecisionOf(settings: Settings): Decision {
   return settings.defaultDecision ?? "ask";
 }
 
-/** The level that says which decisions print. The shipped level is normal. */
-function verbosityOf(settings: Settings): Verbosity {
-  return settings.verbosity ?? "normal";
-}
-
 /**
  * Read and validate one settings file. An absent file loads as an empty
  * settings object. Every other failure throws, and the message names the file.
@@ -99,6 +89,11 @@ export function loadSettings(path: string): Settings {
     const cause = error instanceof Error ? error.message : String(error);
     throw new SettingsError(`${path}: ${cause}`, path);
   }
+
+  // An old file still holds the `verbosity` key of the deleted transcript
+  // feature. Drop it before validation, so the file loads and the key changes
+  // nothing. Strictness for real unknown keys stays.
+  if (Check(LooseFile, parsed)) delete parsed.verbosity;
 
   if (!Check(SettingsFile, parsed)) {
     const [first] = Errors(SettingsFile, parsed);
@@ -230,7 +225,6 @@ export const SHIPPED_SETTINGS: Settings = {
     ],
   },
   defaultDecision: "ask",
-  verbosity: "normal",
 };
 
 /**
@@ -247,13 +241,13 @@ export function writeShippedSettings(path: string): void {
   writeFileSync(path, `${JSON.stringify(SHIPPED_SETTINGS, null, 2)}\n`);
 }
 
-/** The two keys the user owns alone. A repository must change neither one. */
-const USER_ONLY_KEYS = ["defaultDecision", "verbosity"] as const;
+/** The one key the user owns alone. A repository must not change it. */
+const USER_ONLY_KEYS = ["defaultDecision"] as const;
 
 /**
  * Read and validate the project file. The schema is shared with the user file,
  * so a user-only key is a separate step after the schema check. A repository
- * that names one would open every tool, or rewrite the human's transcript.
+ * that names one would open every tool.
  */
 export function loadProjectSettings(path: string): Settings {
   const settings = loadSettings(path);
@@ -283,7 +277,6 @@ export interface Merged {
   tools: NonNullable<Settings["tools"]>;
   rules: Record<Decision, SourcedRule[]>;
   defaultDecision: Decision;
-  verbosity: Verbosity;
   /** The name of every tool entry that both files declared. */
   toolCollisions: string[];
 }
@@ -305,7 +298,6 @@ export function mergeSettings(user: Settings, project: Settings): Merged {
     tools: { ...project.tools, ...user.tools },
     rules: { deny: merged("deny"), ask: merged("ask"), allow: merged("allow") },
     defaultDecision: defaultDecisionOf(user),
-    verbosity: verbosityOf(user),
     toolCollisions: Object.keys(project.tools ?? {}).filter(
       (name) => user.tools?.[name] !== undefined,
     ),

@@ -43,6 +43,8 @@ test("the user file is written on session start when it is absent", async () => 
 
   // The empty tools object shows the human where a custom tool goes.
   assert.match(written(host), /"tools": \{\}/);
+  // The verbosity feature is gone, so the shipped file holds no such key.
+  assert.doesNotMatch(written(host), /verbosity/);
   // The shipped file loads clean, so no rule warns and no call errors here.
   assert.deepEqual(host.notifications, []);
 });
@@ -65,7 +67,7 @@ test("a later run leaves the file the human wrote alone", async () => {
   // No shipped allow rule reached the file, so the human's default decides.
   assert.equal(
     await decisionOf(host, "read", { path: "a.ts" }),
-    "deny: pi-permissions denied read by the default decision",
+    "deny: Permission System: denied read by the default decision",
   );
 });
 

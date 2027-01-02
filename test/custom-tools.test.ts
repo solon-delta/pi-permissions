@@ -19,7 +19,7 @@ test("a rule decides calls of a custom tool", async () => {
 
   const result = await host.call("scan", { target: ".env" });
 
-  assert.deepEqual(result, { block: true, reason: "no secrets" });
+  assert.deepEqual(result, { block: true, reason: "Permission System: no secrets" });
 });
 
 test("a tools key that names a built-in tool is a load error", async () => {
@@ -116,6 +116,6 @@ test("a warning leaves the permission system running", async () => {
   assert.equal(host.notifications.length, 1);
   assert.deepEqual(await host.call("read", { path: ".env" }), {
     block: true,
-    reason: "no secrets",
+    reason: "Permission System: no secrets",
   });
 });

@@ -17,14 +17,13 @@ import {
   type ToolCallEvent,
   type ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
 // pi declares this loader in its extensions module, and the package root
 // re-exports no name for it. So the harness reads the file itself.
 import { loadExtensionFromFactory } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js";
 import permissions, { type RecordEntry } from "../index.ts";
 
-// pi loads its theme once per process, and the renderer reads it. No test sets
-// a theme, so the harness loads the shipped one.
+// pi loads its theme once per process, and the UI context carries it. No test
+// sets a theme, so the harness loads the shipped one.
 initTheme();
 
 const ENV_AGENT_DIR = "PI_CODING_AGENT_DIR";
@@ -56,11 +55,6 @@ export interface FakeHostOptions {
    * so the host drops every appended entry.
    */
   persisted?: boolean;
-  /**
-   * The entries a previous session left in the record. A resumed session starts
-   * with these, and the host replays the renderer over them.
-   */
-  storedEntries?: readonly AppendedEntry[];
 }
 
 /** One entry the permission system appended to the session record. */
@@ -78,26 +72,14 @@ export interface FakeHost {
   notifications: string[];
   /** The session record, which holds one entry per append the permission system made. */
   entries: AppendedEntry[];
-  /**
-   * The transcript, which is one trimmed line per entry the renderer printed.
-   * A hidden entry contributes no line, as it does in the real transcript.
-   */
-  transcript(expanded?: boolean): string[];
-  /**
-   * The lines the human has read so far. The host prints a line once, when the
-   * entry arrives, and it redraws nothing after that.
-   */
-  screen: string[];
   call(toolName: string, input: CustomToolCallEvent["input"]): Promise<ToolCallEventResult | void>;
   /** Fire the session start event, which the host sends once per session. */
   sessionStart(reason?: SessionStartEvent["reason"]): Promise<void>;
-  /** Run the registered command with one argument string, as the human does. */
-  command(args: string): Promise<void>;
 }
 
 /**
  * Every recorded notification of one kind. A test that counts one kind reads
- * this, because an ask notifies on every ask.
+ * this.
  */
 export function notificationsOfType(
   notifications: readonly string[],
@@ -146,8 +128,8 @@ export async function startExtension(options: FakeHostOptions): Promise<FakeHost
     await modelRegistry(),
   );
 
-  // The real theme wraps a line in terminal colours, which a human reads as
-  // plain text. The runner carries it before any UI context arrives.
+  // The UI context carries the theme, and the runner holds it before any UI
+  // context arrives.
   const theme = runner.getUIContext().theme;
 
   const confirms: string[] = [];
@@ -191,27 +173,7 @@ export async function startExtension(options: FakeHostOptions): Promise<FakeHost
 
   // The real host holds an unpersisted entry in memory and writes no file. A
   // test reads the record, so the host drops the entry instead.
-  const entries: AppendedEntry[] = [...(options.storedEntries ?? [])];
-  const screen: string[] = [];
-
-  /** The lines one entry prints now. A hidden entry prints nothing. */
-  function render({ customType, data }: AppendedEntry, expanded: boolean): string[] {
-    const line = runner.getEntryRenderer(customType);
-    if (line === undefined) {
-      throw new Error(`the permission system registered no renderer for ${customType}`);
-    }
-    const component = line(
-      { type: "custom", id: "entry-1", parentId: null, timestamp: "", customType, data },
-      { expanded },
-      theme,
-    );
-    // The width is wide enough that no line wraps, and the component pads
-    // every line to it. The theme colours every line, and a human reads the
-    // text alone, so the colour sequences come off.
-    return component === undefined
-      ? []
-      : component.render(200).map((text) => stripTerminalSequences(text).trim());
-  }
+  const entries: AppendedEntry[] = [];
 
   const actions: ExtensionActions = {
     appendEntry: (customType, data) => {
@@ -221,7 +183,6 @@ export async function startExtension(options: FakeHostOptions): Promise<FakeHost
       // permission system appends a record entry on every call.
       const entry: AppendedEntry = { customType, data: data as RecordEntry };
       entries.push(entry);
-      screen.push(...render(entry, false));
     },
     sendMessage: () => {},
     sendUserMessage: () => {},
@@ -266,8 +227,6 @@ export async function startExtension(options: FakeHostOptions): Promise<FakeHost
     confirms,
     notifications,
     entries,
-    screen,
-    transcript: (expanded = false) => entries.flatMap((entry) => render(entry, expanded)),
     call: async (toolName, input) => {
       const event: ToolCallEvent = { type: "tool_call", toolCallId: "call-1", toolName, input };
       process.env[ENV_AGENT_DIR] = agentDir;
@@ -276,12 +235,6 @@ export async function startExtension(options: FakeHostOptions): Promise<FakeHost
     sessionStart: async (reason) => {
       process.env[ENV_AGENT_DIR] = agentDir;
       await runner.emit({ type: "session_start", reason: reason ?? "startup" });
-    },
-    command: async (args) => {
-      const command = runner.getCommand("permissions-verbosity");
-      if (command === undefined) throw new Error("the permission system registered no command");
-      process.env[ENV_AGENT_DIR] = agentDir;
-      await command.handler(args, runner.createCommandContext());
     },
   };
 }

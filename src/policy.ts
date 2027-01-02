@@ -12,7 +12,6 @@ import {
   type Settings,
   SettingsError,
   type ToolEntry,
-  type Verbosity,
 } from "./settings.ts";
 import { BUILTIN_TOOLS } from "./tools.ts";
 
@@ -76,8 +75,6 @@ export interface Policy {
   decide(toolName: string, input: ToolCallEvent["input"]): Promise<DecisionWalk>;
   /** The decision for a call that no rule matched. */
   defaultDecision: Decision;
-  /** The level the human set, which says which decisions print. */
-  verbosity: Verbosity;
   /** Every rule tool regex that named no tool in scope. */
   unmatchedToolRegexes: string[];
   /** The name of every tool entry that both files declared. */
@@ -317,7 +314,6 @@ export function policyOf(user: Settings, project: Settings, cwd: string): Policy
       return { ...fallback, ...missing };
     },
     defaultDecision,
-    verbosity: merged.verbosity,
     unmatchedToolRegexes: [...unmatched],
     toolCollisions: merged.toolCollisions,
   };

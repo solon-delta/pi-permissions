@@ -18,7 +18,11 @@ test("a deny on a tree also catches a search of a directory above it", async () 
   const host = await startExtension({ settings: denyTree("~/.aws/**") });
 
   for (const path of ["~", homedir(), "~/.aws", "~/.aws/credentials", "/"]) {
-    assert.deepEqual(await host.call("grep", { path }), { block: true, reason: "denied" }, path);
+    assert.deepEqual(
+      await host.call("grep", { path }),
+      { block: true, reason: "Permission System: denied" },
+      path,
+    );
   }
 });
 
@@ -35,7 +39,7 @@ test("the three tree tools carry the operator, and the path tools do not", async
   for (const toolName of TREE_TOOLS) {
     assert.deepEqual(await host.call(toolName, { path: "~" }), {
       block: true,
-      reason: "denied",
+      reason: "Permission System: denied",
     });
   }
   // The `read` tool names one file, so the directory above it stays readable.
@@ -51,7 +55,7 @@ test("a pattern on the working directory keeps the single test", async () => {
   // The pattern itself still matches the file it names.
   assert.deepEqual(await host.call("grep", { path: ".env" }), {
     block: true,
-    reason: "denied",
+    reason: "Permission System: denied",
   });
 });
 
@@ -77,7 +81,10 @@ test("a tree call that names no path is checked against the working directory", 
     }`,
   });
 
-  assert.deepEqual(await host.call("grep", {}), { block: true, reason: "denied" });
+  assert.deepEqual(await host.call("grep", {}), {
+    block: true,
+    reason: "Permission System: denied",
+  });
   // The human has no tool entry to correct here, so the call warns not.
   assert.deepEqual(notificationsOfType(host.notifications, "warning"), []);
 });
@@ -100,7 +107,7 @@ test("a settings file may name the operator for a custom tool", async () => {
 
   assert.deepEqual(await host.call("search", { root: homedir() }), {
     block: true,
-    reason: "denied",
+    reason: "Permission System: denied",
   });
 });
 
@@ -112,6 +119,6 @@ test("the shipped policy allows a search of the project and denies one of the ho
   assert.equal(await host.call("grep", { path: join(host.cwd, "src") }), undefined);
   assert.deepEqual(await host.call("grep", { path: "~" }), {
     block: true,
-    reason: "a credential path is out of scope",
+    reason: "Permission System: a credential path is out of scope",
   });
 });

@@ -15,7 +15,7 @@ The permission system never writes the project file, because that path sits insi
 The shipped user file allows the four read-only tools and local git.
 It denies credential paths, privilege escalation, and a push that rewrites or removes a remote ref.
 A plain push asks, and so does a local call that drops uncommitted work, which is `clean`, `reset`, and `restore`.
-Its `defaultDecision` is `ask`, and its `verbosity` is `normal`.
+Its `defaultDecision` is `ask`.
 
 ## Global and Local Settings
 
@@ -26,7 +26,7 @@ The permission system merges the user file with the project file.
   So your deny rule blocks the call, whatever the project file allows.
 - The `tools` sections take a union by key.
   Your entry wins a collision, and the collision warns at session start.
-- The project file carries no `defaultDecision` and no `verbosity`.
+- The project file carries no `defaultDecision`.
 
 The permission system reads the project file only when you trust the project.
 Without project trust it reads your user file alone.
@@ -38,22 +38,22 @@ The format is strict JSON.
 The standard JSON parser reads the file, so the file holds no comment and no trailing comma.
 A file that does not parse blocks every call.
 
-A file carries four optional top-level keys.
+A file carries three optional top-level keys.
 
 - `tools` declares a custom tool.
   It is an object, keyed by the tool name.
 - `rules` holds the three decision groups, which are `deny`, `ask`, and `allow`.
 - `defaultDecision` is `allow`, `deny`, or `ask`.
   The shipped word is `ask`.
-- `verbosity` is `quiet`, `normal`, or `verbose`.
-  The shipped word is `normal`.
 
-The last two keys belong to the user file alone.
-A project file that names `defaultDecision` or `verbosity` fails to load, and the error names the key.
-So a repository can neither open every tool nor rewrite your transcript.
+`defaultDecision` belongs to the user file alone.
+A project file that names it fails to load, and the error names the key.
+So a repository cannot open every tool.
 
 Every object in the file rejects an unknown key.
 A misspelled key rejects the whole file, so a typo never disarms a tool in silence.
+The one exception is the old `verbosity` key.
+A file that still holds it loads, and the loader drops the key, so it changes nothing.
 
 ## A tool entry
 
@@ -97,6 +97,7 @@ The decision group supplies the decision, and the tool entry supplies the operat
   It is optional.
 - `message` is the text a denied call reports.
   It is optional.
+  The permission system puts `Permission System: ` in front of it, so the reason names its source.
 
 The words `arg`, `operator`, and `decision` are not rule keys.
 
@@ -160,8 +161,7 @@ A value that is not a string matches no operator.
       { "tool": "bash", "pattern": "> build/*" }
     ]
   },
-  "defaultDecision": "ask",
-  "verbosity": "normal"
+  "defaultDecision": "ask"
 }
 ```
 

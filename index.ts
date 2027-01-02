@@ -8,9 +8,7 @@ import {
 import {
   type Appender,
   causeOf,
-  DECISION_ENTRY,
   type DecisionEntry,
-  ERROR_ENTRY,
   type ErrorEntry,
   recordDecision,
   recordError,
@@ -23,27 +21,18 @@ import {
   loadSettings,
   SETTINGS_FILE_NAME,
   SettingsError,
-  type Verbosity,
   writeShippedSettings,
 } from "./src/settings.ts";
-import {
-  isVerbosity,
-  type PermissionEntry,
-  type PermissionRenderer,
-  type PermissionTheme,
-  renderer,
-} from "./src/transcript.ts";
 
-// The record payload and the transcript line are what the host stores and
-// prints, so a test of the permission system reads both through this one module.
-export type {
-  DecisionEntry,
-  ErrorEntry,
-  PermissionEntry,
-  PermissionRenderer,
-  PermissionTheme,
-  RecordEntry,
-};
+// The record payload is what the host stores, so a test of the permission
+// system reads it through this one module.
+export type { DecisionEntry, ErrorEntry, RecordEntry };
+
+/** The words that open every block reason, so the model names the source. */
+const REASON_PREFIX = "Permission System: ";
+
+/** The answer to one ask. Each denial form states its own cause. */
+type AskAnswer = "allow" | "human-denied" | "no-dialog-denied";
 
 /**
  * Resolve an ask into an answer. With UI the human answers. Without UI the
@@ -55,26 +44,23 @@ async function resolveAsk(
   toolName: string,
   walk: DecisionWalk,
   defaultDecision: Decision,
-): Promise<"allow" | "deny"> {
-  // An ask is the one decision that waits on a person, so the human hears of
-  // it. An allow and a deny need no word.
+): Promise<AskAnswer> {
   const call =
     walk.matchedOn === undefined
       ? `the ${toolName} call`
       : `the ${toolName} call on ${walk.matchedOn}`;
   if (ctx.hasUI) {
-    ctx.ui.notify(`pi-permissions asks about ${call}`, "info");
+    // The dialog is the whole display of an ask. No notification precedes it.
     const allowed = await ctx.ui.confirm("Permission", `Allow ${call}?`);
     // The answer covers this call only. Nothing is stored, so an identical
     // call later asks again.
-    return allowed ? "allow" : "deny";
+    return allowed ? "allow" : "human-denied";
   }
   // No dialog can reach the human here, so the walk stops at the ask rule and
   // the default decision answers for the absent human. An ask default has no
   // answer of its own, so it resolves to deny.
-  ctx.ui.notify(`pi-permissions has no dialog, so ${call} takes the default decision`, "warning");
   const fallback = walk.rule === undefined ? "ask" : defaultDecision;
-  return fallback === "allow" ? "allow" : "deny";
+  return fallback === "allow" ? "allow" : "no-dialog-denied";
 }
 
 /**
@@ -89,11 +75,40 @@ function loadPolicy(ctx: ExtensionContext): Policy {
   return policyOf(user, project, ctx.cwd);
 }
 
+/** One answered tool call, with the ask's own wording when an ask denied it. */
+interface Answered {
+  verdict: "allow" | "deny";
+  askReason?: string;
+}
+
+/**
+ * Answer an ask, and state the cause when it denies. A human no reads the
+ * human, and a default decision that answers for an absent human says so.
+ */
+async function answerOfAsk(
+  ctx: ExtensionContext,
+  toolName: string,
+  walk: DecisionWalk,
+  policy: Policy,
+): Promise<Answered> {
+  if (walk.decision !== "ask") {
+    return { verdict: walk.decision === "allow" ? "allow" : "deny" };
+  }
+  const answer = await resolveAsk(ctx, toolName, walk, policy.defaultDecision);
+  if (answer === "allow") return { verdict: "allow" };
+  if (answer === "human-denied") {
+    const message = walk.rule?.message;
+    const denial = "the human denied this call in the dialog";
+    return { verdict: "deny", askReason: message === undefined ? denial : `${denial}: ${message}` };
+  }
+  return {
+    verdict: "deny",
+    askReason: "no dialog was available, so the default decision denied this call",
+  };
+}
+
 export default function (pi: ExtensionAPI) {
   let loaded: Policy | undefined;
-  // The level the human set in the file. The renderer runs before the first
-  // tool call on a resume, so it starts at the shipped level.
-  let verbosity: Verbosity = "normal";
   // The name of every tool that warned already. A warning on every call of one
   // tool would flood the session, so each tool warns once.
   const warnedTools = new Set<string>();
@@ -101,37 +116,9 @@ export default function (pi: ExtensionAPI) {
 
   /** The policy, compiled once per session and held for every later call. */
   function load(ctx: ExtensionContext): Policy {
-    if (loaded === undefined) {
-      loaded = loadPolicy(ctx);
-      verbosity = loaded.verbosity;
-    }
+    loaded ??= loadPolicy(ctx);
     return loaded;
   }
-
-  const line = renderer(() => verbosity);
-  for (const type of [DECISION_ENTRY, ERROR_ENTRY]) pi.registerEntryRenderer(type, line);
-
-  // The human debugs a rule with this command, so no edit of the file is
-  // needed. The command writes no file, so a restart reads the file level
-  // again.
-  pi.registerCommand("permissions-verbosity", {
-    description: "Set the level of the permission lines for this session",
-    handler: async (args, ctx) => {
-      const word = args.trim();
-      if (word === "") {
-        ctx.ui.notify(`pi-permissions verbosity is ${verbosity}`, "info");
-        return;
-      }
-      if (!isVerbosity(word)) {
-        ctx.ui.notify("pi-permissions verbosity takes quiet, normal, or verbose", "error");
-        return;
-      }
-      verbosity = word;
-      // The host exposes no call that redraws the transcript, so the new level
-      // reaches later lines only.
-      ctx.ui.notify(`pi-permissions verbosity is now ${word}`, "info");
-    },
-  });
 
   // A rule that names no tool in scope decides nothing, so the human hears
   // about it once, before the first call. The first-run write runs here too,
@@ -172,6 +159,10 @@ export default function (pi: ExtensionAPI) {
   // refusal and leaves no record. So this body wraps itself and blocks with its
   // own wording.
   pi.on("tool_call", async (event, ctx) => {
+    // The one point that returns a block, so the prefix covers every reason
+    // source: a rule message, a railguard message, the fallback text, and the
+    // error text.
+    const block = (reason: string) => ({ block: true, reason: `${REASON_PREFIX}${reason}` });
     try {
       const policy = load(ctx);
       const walk = await policy.decide(event.toolName, event.input);
@@ -183,10 +174,7 @@ export default function (pi: ExtensionAPI) {
           "warning",
         );
       }
-      const verdict =
-        walk.decision === "ask"
-          ? await resolveAsk(ctx, event.toolName, walk, policy.defaultDecision)
-          : walk.decision;
+      const { verdict, askReason } = await answerOfAsk(ctx, event.toolName, walk, policy);
 
       recordDecision(append, {
         toolCallId: event.toolCallId,
@@ -197,26 +185,28 @@ export default function (pi: ExtensionAPI) {
       });
 
       if (verdict === "allow") return;
-      return {
-        block: true,
-        reason:
+      return block(
+        askReason ??
           walk.rule?.message ??
           walk.message ??
-          `pi-permissions denied ${event.toolName} by the ${
+          `denied ${event.toolName} by the ${
             walk.rule === undefined ? "default decision" : "matched rule"
           }`,
-      };
+      );
     } catch (error) {
       // The wording states that the block is an error, so the human and the
       // model never read a crash as a refusal of the call.
-      const reason = `pi-permissions error, not a refusal: ${recordError(append, error)}`;
+      const detail = recordError(append, error);
       // The human hears of every permission error, because a silent error
       // looks like a policy that blocks the work.
-      ctx.ui.notify(reason, "error");
+      ctx.ui.notify(`pi-permissions error, not a refusal: ${detail}`, "error");
       // A fault in the settings file blocks the call and leaves the loop
       // running, so the human can fix the file. Any other error is a fault in
       // the permission system, and it ends the loop.
-      return { block: true, reason, terminate: !(error instanceof SettingsError) };
+      return {
+        ...block(`error, not a refusal: ${detail}`),
+        terminate: !(error instanceof SettingsError),
+      };
     }
   });
 }

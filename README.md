@@ -39,10 +39,8 @@ See [pi's RPC extension UI docs](https://github.com/earendil-works/pi-mono/blob/
 - `confirmed: false` blocks it.
 - `cancelled: true` blocks it, so a dismissed dialog is a deny.
 
-Every ask sends two records, because the human hears of the ask before the dialog opens.
-The first is an `extension_ui_request` of method `notify`, which expects no answer.
-The second is the `confirm` record above.
-So a client answers the record of method `confirm` and shows the other one.
+An ask sends one record, which is the `confirm` record above.
+The permission system prints no transcript line, and it sends no extra notification, so a client answers that one record.
 
 A client that never answers hangs the tool call.
 That is the same wait an unanswered dialog gives in process, and it is intended.
