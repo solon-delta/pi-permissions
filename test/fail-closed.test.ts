@@ -34,8 +34,13 @@ test("a thrown host call blocks, terminates, and notifies the human", async () =
   assert.equal(result?.terminate, true);
   assert.equal(notificationsOfType(host.notifications, "error").length, 1);
   assert.match(notificationsOfType(host.notifications, "error")[0] ?? "", /the dialog is gone/);
-  // A crash is no refusal, so the wording says so.
-  assert.match(result?.reason ?? "", /pi-permissions error, not a refusal/);
+  // A crash is no refusal, so the wording says so. The notification names the
+  // system for the human, and the reason carries the prefix for the model.
+  assert.match(
+    result?.reason ?? "",
+    /^Permission System: an error blocked this call, not a refusal: /,
+  );
+  assert.doesNotMatch(result?.reason ?? "", /pi-permissions/);
 });
 
 test("a broken file blocks every call and notifies every time", async () => {
@@ -48,7 +53,10 @@ test("a broken file blocks every call and notifies every time", async () => {
   assert.equal(second?.block, true);
   // A fault in the file is the human's to fix, so the loop keeps running.
   assert.equal(first?.terminate, false);
-  assert.match(first?.reason ?? "", /pi-permissions error, not a refusal/);
+  assert.match(
+    first?.reason ?? "",
+    /^Permission System: an error blocked this call, not a refusal: /,
+  );
   assert.match(first?.reason ?? "", /pi-permissions\.json/);
   assert.match(first?.reason ?? "", /JSON/);
   assert.equal(host.notifications.length, 2);

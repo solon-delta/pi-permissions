@@ -13,7 +13,6 @@ const BAD_FILES: readonly (readonly [string, string])[] = [
   ["a missing tool field", `{ "rules": { "deny": [{ "pattern": "**" }] } }`],
   ["a wrong type", `{ "rules": { "deny": [{ "tool": 7 }] } }`],
   ["a bad decision word", `{ "defaultDecision": "maybe" }`],
-  ["a bad verbosity word", `{ "verbosity": "loud" }`],
   ["a bad operator", `{ "tools": { "peek": { "arg": "path", "operator": "regex" } } }`],
   ["broken json", `{ "tools": }`],
   [
@@ -42,12 +41,34 @@ test("a valid file holds every top-level key", async () => {
     settings: `{
       "tools": { "peek": { "arg": "path", "operator": "glob" } },
       "rules": { "deny": [], "ask": [], "allow": [{ "tool": "peek", "pattern": "**" }] },
-      "defaultDecision": "deny",
-      "verbosity": "verbose"
+      "defaultDecision": "deny"
     }`,
   });
 
   assert.equal(await host.call("peek", { path: "/a" }), undefined);
+});
+
+test("an old file that holds the verbosity key loads, and the key changes nothing", async () => {
+  const host = await startExtension({
+    settings: `{
+      "tools": { "peek": { "arg": "path", "operator": "glob" } },
+      "rules": { "allow": [{ "tool": "peek", "pattern": "**" }] },
+      "verbosity": "loud"
+    }`,
+  });
+
+  assert.equal(await host.call("peek", { path: "/a" }), undefined);
+});
+
+test("an unknown key still fails to load, and the error names the key", async () => {
+  const host = await startExtension({
+    settings: `{ "tools": { "peek": { "arg": "path", "operator": "glob" } }, "verbosirty": "x" }`,
+  });
+
+  const result = await host.call("peek", { path: "/a" });
+
+  assert.equal(result?.block, true);
+  assert.match(result?.reason ?? "", /verbosirty/);
 });
 
 test("an uncompilable tool regex blocks the call", async () => {

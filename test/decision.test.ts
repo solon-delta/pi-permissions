@@ -19,7 +19,7 @@ test("a deny rule blocks the call and hands the rule message to the host", async
 
   const result = await host.call("peek", { path: "/project/.env" });
 
-  assert.deepEqual(result, { block: true, reason: "no secrets" });
+  assert.deepEqual(result, { block: true, reason: "Permission System: no secrets" });
 });
 
 test("a deny rule with no message blocks with a reason that names the tool", async () => {
@@ -30,6 +30,7 @@ test("a deny rule with no message blocks with a reason that names the tool", asy
   const result = await host.call("peek", { path: "/project/.env" });
 
   assert.equal(result?.block, true);
+  assert.match(result?.reason ?? "", /^Permission System: /);
   assert.match(result?.reason ?? "", /peek/);
 });
 
@@ -56,7 +57,7 @@ test("the deny block wins over the ask block and the allow block", async () => {
 
   const result = await host.call("peek", { path: "/project/a.ts" });
 
-  assert.deepEqual(result, { block: true, reason: "denied" });
+  assert.deepEqual(result, { block: true, reason: "Permission System: denied" });
   assert.deepEqual(host.confirms, []);
 });
 
@@ -97,8 +98,8 @@ test("order inside a block changes no outcome", async () => {
 
   assert.equal(first?.block, true);
   assert.equal(second?.block, true);
-  assert.equal(first?.reason, "narrow");
-  assert.equal(second?.reason, "broad");
+  assert.equal(first?.reason, "Permission System: narrow");
+  assert.equal(second?.reason, "Permission System: broad");
 });
 
 test("a rule with no pattern matches every call of the tool", async () => {
@@ -121,8 +122,14 @@ test("a tool field is a regex, so one rule covers several tools", async () => {
     }`,
   });
 
-  assert.deepEqual(await host.call("peek", { path: "/a" }), { block: true, reason: "both tools" });
-  assert.deepEqual(await host.call("scan", { path: "/a" }), { block: true, reason: "both tools" });
+  assert.deepEqual(await host.call("peek", { path: "/a" }), {
+    block: true,
+    reason: "Permission System: both tools",
+  });
+  assert.deepEqual(await host.call("scan", { path: "/a" }), {
+    block: true,
+    reason: "Permission System: both tools",
+  });
 });
 
 test("a tool regex does not match a longer tool name", async () => {
@@ -148,7 +155,7 @@ test("a dotfile matches a glob pattern", async () => {
 
   assert.deepEqual(await host.call("peek", { path: "/project/.env" }), {
     block: true,
-    reason: "inside",
+    reason: "Permission System: inside",
   });
 });
 
@@ -215,7 +222,7 @@ test("a rule with no pattern still matches a call whose argument is absent", asy
 
   assert.deepEqual(await host.call("peek", { other: "/a" }), {
     block: true,
-    reason: "the tool is off",
+    reason: "Permission System: the tool is off",
   });
 });
 

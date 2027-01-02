@@ -2,6 +2,7 @@
 
 The permission system fails closed.
 Every error blocks the call, and you hear of every error.
+Every block reason starts with `Permission System: `, so the model names the source.
 
 - A file that does not parse blocks every call.
   The reason names the file and the parse error.

@@ -108,7 +108,7 @@ function render(node: Node): string {
 function rejectExpansion(node: Node, where: string): void {
   if (EXPANSIONS.has(node.type)) {
     throw new CommandError(
-      `pi-permissions denied bash: ${where} "${node.text}" holds an unresolved expansion. ` +
+      `denied bash: ${where} "${node.text}" holds an unresolved expansion. ` +
         `Resend the call with the value written out.`,
     );
   }
@@ -132,14 +132,14 @@ function programName(node: Node): string {
   const word = name?.namedChildren[0];
   if (word === undefined || word.type !== "word") {
     throw new CommandError(
-      `pi-permissions denied bash: the program name "${name?.text ?? node.text}" is not a ` +
+      `denied bash: the program name "${name?.text ?? node.text}" is not a ` +
         `literal word, so the permission system cannot tell which program runs.`,
     );
   }
 
   if (UNPARSED_NAMES.has(word.text)) {
     throw new CommandError(
-      `pi-permissions denied bash: "${word.text}" runs a string that the permission system ` +
+      `denied bash: "${word.text}" runs a string that the permission system ` +
         `never reads. Run the command itself instead.`,
     );
   }
@@ -196,7 +196,7 @@ export async function snippetsOf(command: string): Promise<string[]> {
     const root = tree?.rootNode;
     if (root === undefined || root.hasError) {
       throw new CommandError(
-        `pi-permissions denied bash: the command did not parse, so the permission system cannot ` +
+        `denied bash: the command did not parse, so the permission system cannot ` +
           `tell what it runs.`,
       );
     }

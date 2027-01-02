@@ -22,7 +22,7 @@ test("the bash entry is in scope with no tools section", async () => {
 
   assert.deepEqual(await host.call("bash", { command: "ls" }), {
     block: true,
-    reason: "the shell is off",
+    reason: "Permission System: the shell is off",
   });
 });
 
@@ -36,7 +36,7 @@ test("a deny on any snippet blocks the call", async () => {
 
   assert.deepEqual(await host.call("bash", { command: "ls && rm -rf /" }), {
     block: true,
-    reason: "no rm",
+    reason: "Permission System: no rm",
   });
   assert.equal(await host.call("bash", { command: "ls -la" }), undefined);
 });
@@ -51,7 +51,7 @@ test("the bash option is on, so a star crosses a slash", async () => {
 
   assert.deepEqual(await host.call("bash", { command: "rm -rf /var/lib/x" }), {
     block: true,
-    reason: "no rm",
+    reason: "Permission System: no rm",
   });
 });
 
@@ -89,7 +89,7 @@ test("a snippet drops an environment prefix", async () => {
 
   assert.deepEqual(await host.call("bash", { command: "FOO=1 rm -rf /" }), {
     block: true,
-    reason: "no rm",
+    reason: "Permission System: no rm",
   });
 });
 
@@ -129,7 +129,7 @@ test("a backtick pair and a process substitution nest the same way", async () =>
   for (const command of ["echo `rm -rf /`", "diff <(rm -rf /) b"]) {
     assert.deepEqual(
       await host.call("bash", { command }),
-      { block: true, reason: "no rm" },
+      { block: true, reason: "Permission System: no rm" },
       command,
     );
   }
@@ -151,6 +151,8 @@ test("the names eval, source, and dot are denied", async () => {
   for (const command of [`eval "rm -rf /"`, "source ./x.sh", ". ./x.sh"]) {
     const result = await host.call("bash", { command });
     assert.equal(result?.block, true, command);
+    // The prefix names the source once, so the railguard text carries no name.
+    assert.match(result?.reason ?? "", /^Permission System: denied bash: /, command);
     assert.match(result?.reason ?? "", /never reads/, command);
   }
 });
@@ -219,7 +221,7 @@ test("a declaration command is a snippet, so a deny can see it", async () => {
 
   assert.deepEqual(await host.call("bash", { command: "export PATH=/evil:/bin" }), {
     block: true,
-    reason: "no path",
+    reason: "Permission System: no path",
   });
   assert.equal(await host.call("bash", { command: "export EDITOR=vi" }), undefined);
 });
@@ -263,7 +265,7 @@ test("a redirect snippet keeps its file descriptor", async () => {
 
   assert.deepEqual(await host.call("bash", { command: "ls 2>/etc/passwd" }), {
     block: true,
-    reason: "no stderr file",
+    reason: "Permission System: no stderr file",
   });
   // The descriptor tells the two redirects apart, so stdout stays allowed.
   assert.equal(await host.call("bash", { command: "ls >/tmp/out" }), undefined);

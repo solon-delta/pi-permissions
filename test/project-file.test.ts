@@ -21,11 +21,11 @@ test("each decision group concatenates across the two files", async () => {
 
   assert.deepEqual(await host.call("read", { path: ".env" }), {
     block: true,
-    reason: "no env",
+    reason: "Permission System: no env",
   });
   assert.deepEqual(await host.call("read", { path: "id.pem" }), {
     block: true,
-    reason: "no key",
+    reason: "Permission System: no key",
   });
 });
 
@@ -38,7 +38,7 @@ test("a user deny beats a project allow", async () => {
 
   assert.deepEqual(await host.call("bash", { command: "make deploy" }), {
     block: true,
-    reason: "not from here",
+    reason: "Permission System: not from here",
   });
 });
 
@@ -57,11 +57,11 @@ test("the tools sections take a union by key", async () => {
 
   assert.deepEqual(await host.call("peek", { path: ".env" }), {
     block: true,
-    reason: "no env",
+    reason: "Permission System: no env",
   });
   assert.deepEqual(await host.call("scan", { target: ".env" }), {
     block: true,
-    reason: "no env either",
+    reason: "Permission System: no env either",
   });
 });
 
@@ -85,7 +85,7 @@ test("the user file wins a tools collision, and the collision warns", async () =
   // rule and takes the default decision.
   assert.deepEqual(await host.call("scan", { path: ".env" }), {
     block: true,
-    reason: "no env",
+    reason: "Permission System: no env",
   });
 });
 
@@ -114,14 +114,15 @@ test("a project file that names defaultDecision fails to load", async () => {
   assert.match(result?.reason ?? "", /defaultDecision/);
 });
 
-test("a project file that names verbosity fails to load", async () => {
+test("a project file that names the old verbosity key loads, and the key changes nothing", async () => {
   const host = await startExtension({
     projectTrusted: true,
+    settings: `{ "rules": { "allow": [{ "tool": "read" }] } }`,
     projectSettings: `{ "verbosity": "quiet" }`,
   });
 
-  const result = await host.call("read", { path: "/a" });
+  await host.sessionStart();
 
-  assert.equal(result?.block, true);
-  assert.match(result?.reason ?? "", /verbosity/);
+  assert.deepEqual(host.notifications, []);
+  assert.equal(await host.call("read", { path: "/a" }), undefined);
 });

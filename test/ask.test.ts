@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { notificationsOfType, startExtension } from "./harness.ts";
+import { startExtension } from "./harness.ts";
 
 /** A file that sends every `peek` call to the ask dialog. */
 const ASKS_EVERY_CALL = `{
@@ -42,7 +42,25 @@ test("a yes answer runs the call and a no answer blocks it", async () => {
   const result = await refused.call("peek", { path: "/project/a.ts" });
 
   assert.equal(result?.block, true);
-  assert.match(result?.reason ?? "", /peek/);
+  assert.equal(result?.reason, "Permission System: the human denied this call in the dialog");
+});
+
+test("a no answer appends the message of the ask rule", async () => {
+  const host = await startExtension({
+    settings: `{
+      "tools": { "peek": { "arg": "path", "operator": "glob" } },
+      "rules": { "ask": [{ "tool": "peek", "pattern": "**", "message": "check the path" }] }
+    }`,
+    hasUI: true,
+    answer: false,
+  });
+
+  const result = await host.call("peek", { path: "/project/a.ts" });
+
+  assert.equal(
+    result?.reason,
+    "Permission System: the human denied this call in the dialog: check the path",
+  );
 });
 
 test("the answer covers one call only, so a later identical call asks again", async () => {
@@ -71,6 +89,10 @@ test("a matched ask rule with no UI takes the default decision and opens no dial
   assert.equal(await allowed.call("peek", { path: "/project/.env" }), undefined);
   assert.deepEqual(denied.confirms, []);
   assert.deepEqual(allowed.confirms, []);
+  assert.equal(
+    (await denied.call("peek", { path: "/project/.env" }))?.reason,
+    "Permission System: no dialog was available, so the default decision denied this call",
+  );
 });
 
 test("a broader allow rule after the ask rule never runs with no UI", async () => {
@@ -99,26 +121,24 @@ test("a default decision of ask with no UI resolves to deny", async () => {
   const result = await host.call("peek", { path: "/project/a.ts" });
 
   assert.equal(result?.block, true);
+  assert.equal(
+    result?.reason,
+    "Permission System: no dialog was available, so the default decision denied this call",
+  );
   assert.deepEqual(host.confirms, []);
 });
 
-test("a notification reaches the human on ask", async () => {
-  const host = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: true });
+test("an ask sends no notification, and the dialog is the only display", async () => {
+  const withUI = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: true, answer: true });
+  const headless = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: false });
 
-  await host.call("peek", { path: "/project/a.ts" });
+  await withUI.call("peek", { path: "/project/a.ts" });
+  await headless.call("peek", { path: "/project/a.ts" });
 
-  assert.equal(notificationsOfType(host.notifications, "info").length, 1);
-  assert.match(host.notifications[0] ?? "", /peek/);
-});
-
-test("a notification reaches the human on an ask that no dialog can answer", async () => {
-  const host = await startExtension({ settings: ASKS_EVERY_CALL, hasUI: false });
-
-  await host.call("peek", { path: "/project/a.ts" });
-
-  assert.equal(host.notifications.length, 1);
-  assert.match(host.notifications[0] ?? "", /^warning: /);
-  assert.match(host.notifications[0] ?? "", /peek/);
+  assert.equal(withUI.confirms.length, 1);
+  assert.deepEqual(withUI.notifications, []);
+  assert.deepEqual(headless.confirms, []);
+  assert.deepEqual(headless.notifications, []);
 });
 
 test("no notification reaches the human on allow and none on deny", async () => {
