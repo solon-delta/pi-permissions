@@ -31,38 +31,6 @@ export type { DecisionEntry, ErrorEntry, RecordEntry };
 /** The words that open every block reason, so the model names the source. */
 const REASON_PREFIX = "Permission System: ";
 
-/** The answer to one ask. Each denial form states its own cause. */
-type AskAnswer = "allow" | "human-denied" | "no-dialog-denied";
-
-/**
- * Resolve an ask into an answer. With UI the human answers. Without UI the
- * walk stops, so a matched ask rule takes the default decision, and an ask
- * default resolves to deny.
- */
-async function resolveAsk(
-  ctx: ExtensionContext,
-  toolName: string,
-  walk: DecisionWalk,
-  defaultDecision: Decision,
-): Promise<AskAnswer> {
-  const call =
-    walk.matchedOn === undefined
-      ? `the ${toolName} call`
-      : `the ${toolName} call on ${walk.matchedOn}`;
-  if (ctx.hasUI) {
-    // The dialog is the whole display of an ask. No notification precedes it.
-    const allowed = await ctx.ui.confirm("Permission", `Allow ${call}?`);
-    // The answer covers this call only. Nothing is stored, so an identical
-    // call later asks again.
-    return allowed ? "allow" : "human-denied";
-  }
-  // No dialog can reach the human here, so the walk stops at the ask rule and
-  // the default decision answers for the absent human. An ask default has no
-  // answer of its own, so it resolves to deny.
-  const fallback = walk.rule === undefined ? "ask" : defaultDecision;
-  return fallback === "allow" ? "allow" : "no-dialog-denied";
-}
-
 /**
  * Merge the user file with the project file. A cloned repository must not
  * widen the policy, so the project file is read under project trust only.
@@ -82,25 +50,41 @@ interface Answered {
 }
 
 /**
- * Answer an ask, and state the cause when it denies. A human no reads the
- * human, and a default decision that answers for an absent human says so.
+ * Answer one call. A no from the human names the human, and a default decision
+ * that answers for an absent human says so. Without UI the walk stops at an ask
+ * rule, so a matched ask rule takes the default decision, and an ask default
+ * resolves to deny.
  */
 async function answerOfAsk(
   ctx: ExtensionContext,
   toolName: string,
   walk: DecisionWalk,
-  policy: Policy,
+  defaultDecision: Decision,
 ): Promise<Answered> {
   if (walk.decision !== "ask") {
     return { verdict: walk.decision === "allow" ? "allow" : "deny" };
   }
-  const answer = await resolveAsk(ctx, toolName, walk, policy.defaultDecision);
-  if (answer === "allow") return { verdict: "allow" };
-  if (answer === "human-denied") {
-    const message = walk.rule?.message;
+  const call =
+    walk.matchedOn === undefined
+      ? `the ${toolName} call`
+      : `the ${toolName} call on ${walk.matchedOn}`;
+  if (ctx.hasUI) {
+    // The dialog is the whole display of an ask. No notification precedes it.
+    // The answer covers this call only. Nothing is stored, so an identical
+    // call later asks again.
+    if (await ctx.ui.confirm("Permission", `Allow ${call}?`)) return { verdict: "allow" };
     const denial = "the human denied this call in the dialog";
-    return { verdict: "deny", askReason: message === undefined ? denial : `${denial}: ${message}` };
+    const message = walk.rule?.message;
+    return {
+      verdict: "deny",
+      askReason: message === undefined ? denial : `${denial}: ${message}`,
+    };
   }
+  // No dialog can reach the human here, so the walk stops at the ask rule and
+  // the default decision answers for the absent human. An ask default has no
+  // answer of its own, so it resolves to deny.
+  const fallback = walk.rule === undefined ? "ask" : defaultDecision;
+  if (fallback === "allow") return { verdict: "allow" };
   return {
     verdict: "deny",
     askReason: "no dialog was available, so the default decision denied this call",
@@ -174,7 +158,12 @@ export default function (pi: ExtensionAPI) {
           "warning",
         );
       }
-      const { verdict, askReason } = await answerOfAsk(ctx, event.toolName, walk, policy);
+      const { verdict, askReason } = await answerOfAsk(
+        ctx,
+        event.toolName,
+        walk,
+        policy.defaultDecision,
+      );
 
       recordDecision(append, {
         toolCallId: event.toolCallId,
@@ -204,7 +193,7 @@ export default function (pi: ExtensionAPI) {
       // running, so the human can fix the file. Any other error is a fault in
       // the permission system, and it ends the loop.
       return {
-        ...block(`error, not a refusal: ${detail}`),
+        ...block(`an error blocked this call, not a refusal: ${detail}`),
         terminate: !(error instanceof SettingsError),
       };
     }

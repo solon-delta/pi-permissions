@@ -12,7 +12,7 @@ export const DECISION_GROUPS = ["deny", "ask", "allow"] as const;
 const DecisionWord = Type.Union([Type.Literal("allow"), Type.Literal("deny"), Type.Literal("ask")]);
 
 /** The root of a file as loose keys, so one known key can be dropped. */
-const LooseFile = Type.Record(Type.String(), Type.Unknown());
+const AnyFile = Type.Record(Type.String(), Type.Unknown());
 
 const ToolEntry = Type.Object(
   {
@@ -93,7 +93,7 @@ export function loadSettings(path: string): Settings {
   // An old file still holds the `verbosity` key of the deleted transcript
   // feature. Drop it before validation, so the file loads and the key changes
   // nothing. Strictness for real unknown keys stays.
-  if (Check(LooseFile, parsed)) delete parsed.verbosity;
+  if (Check(AnyFile, parsed)) delete parsed.verbosity;
 
   if (!Check(SettingsFile, parsed)) {
     const [first] = Errors(SettingsFile, parsed);
